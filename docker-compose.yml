@@ -1,0 +1,21 @@
+version: "3.9"
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./downloads:/app/downloads
+      - ./cookies.txt:/app/cookies.txt  # Mount cookies file (read-write so yt-dlp can update)
+    env_file:
+      - .env  # Load YouTube tokens from .env file
+    environment:
+      - PYTHONUNBUFFERED=1
+      # YouTube po_token (required for Docker/VPS deployments)
+      # Set these in .env file or here directly
+      - YOUTUBE_PO_TOKEN=${YOUTUBE_PO_TOKEN:-}
+      - YOUTUBE_VISITOR_DATA=${YOUTUBE_VISITOR_DATA:-}
+    restart: unless-stopped

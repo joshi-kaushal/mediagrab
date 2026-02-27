@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+yt-dlp
+spotdl
+setuptools
+feedparser
+httpx
+mutagen
+pydantic
+python-multipart
+zipstream-ng
+aiofiles
