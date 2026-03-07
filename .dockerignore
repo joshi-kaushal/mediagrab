@@ -1,0 +1,9 @@
+.git
+.env
+backend/venv
+backend/__pycache__
+backend/downloads
+downloads
+frontend
+*.md
+cookies.txt
