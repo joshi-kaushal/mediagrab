@@ -1,0 +1,89 @@
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
+
+export type MediaSource = 'youtube' | 'spotify' | 'soundcloud' | 'podcast';
+
+export interface MediaInfo {
+  title: string;
+  thumbnail: string | null;
+  duration: string | null;
+  source: MediaSource;
+  is_playlist: boolean;
+  track_count: number | null;
+  uploader?: string | null;
+  description?: string | null;
+}
+
+export interface DownloadRequest {
+  url: string;
+  mode: 'audio' | 'video';
+  format: 'mp3' | 'flac' | 'm4a' | 'mp4';
+  quality: 'best' | '1080' | '720' | '480';
+}
+
+export interface JobStatus {
+  job_id: string;
+  status: 'queued' | 'downloading' | 'processing' | 'zipping' | 'done' | 'error';
+  progress: number;
+  speed: string;
+  eta: string;
+  current_track: string;
+  total_tracks: number;
+  completed_tracks: number;
+  filename: string | null;
+  is_playlist: boolean;
+  error: string | null;
+  source: string;
+}
+
+async function parseErrorResponse(response: Response): Promise<string> {
+  try {
+    const data = await response.json();
+    if (typeof data?.detail === 'string') {
+      return data.detail;
+    }
+  } catch {
+    // Ignore JSON parse errors and fall back to status text
+  }
+  return response.statusText || `Request failed (${response.status})`;
+}
+
+export async function getMediaInfo(url: string): Promise<MediaInfo> {
+  const response = await fetch(`${API_URL}/api/info?url=${encodeURIComponent(url)}`);
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
+export async function startDownload(request: DownloadRequest): Promise<{ job_id: string }> {
+  const response = await fetch(`${API_URL}/api/download`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
+export async function getJobStatus(jobId: string): Promise<JobStatus> {
+  const response = await fetch(`${API_URL}/api/status/${encodeURIComponent(jobId)}`);
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
+export async function cancelJob(jobId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/api/job/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+}
+
+export function getFileUrl(jobId: string): string {
+  return `${API_URL}/api/file/${encodeURIComponent(jobId)}`;
+}
