@@ -1,21 +1,19 @@
-version: "3.9"
-
 services:
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
+
   backend:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    depends_on:
+      - pot-provider
     ports:
       - "8000:8000"
     volumes:
       - ./downloads:/app/downloads
-      - ./cookies.txt:/app/cookies.txt  # Mount cookies file (read-write so yt-dlp can update)
-    env_file:
-      - .env  # Load YouTube tokens from .env file
     environment:
       - PYTHONUNBUFFERED=1
-      # YouTube po_token (required for Docker/VPS deployments)
-      # Set these in .env file or here directly
-      - YOUTUBE_PO_TOKEN=${YOUTUBE_PO_TOKEN:-}
-      - YOUTUBE_VISITOR_DATA=${YOUTUBE_VISITOR_DATA:-}
+      - BGUTIL_POT_PROVIDER_URL=${BGUTIL_POT_PROVIDER_URL:-http://pot-provider:4416}
     restart: unless-stopped
