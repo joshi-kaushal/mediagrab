@@ -22,6 +22,8 @@ class MediaInfo(BaseModel):
     source: str                # "youtube" | "spotify" | "soundcloud" | "podcast"
     is_playlist: bool
     track_count: int | None    # None for single items
+    uploader: str | None = None
+    description: str | None = None
 
 
 class PodcastEpisode(BaseModel):

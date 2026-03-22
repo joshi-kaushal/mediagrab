@@ -14,7 +14,13 @@ from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 
-from config import DOWNLOAD_DIR, ALLOWED_ORIGINS, COOKIES_FILE, YOUTUBE_PO_TOKEN, YOUTUBE_VISITOR_DATA
+from config import (
+    ALLOWED_ORIGINS,
+    BGUTIL_POT_PROVIDER_URL,
+    COOKIES_FILE,
+    DOWNLOAD_DIR,
+    MAX_CONCURRENT_DOWNLOADS,
+)
 from models import (
     DownloadRequest,
     MediaInfo,
@@ -23,6 +29,7 @@ from models import (
 )
 from detector import detect_source, is_playlist_url
 from downloader import (
+    build_base_ytdlp_opts,
     download_ytdlp,
     download_spotify,
     download_podcast_episode,
@@ -49,11 +56,13 @@ jobs: Dict[str, JobStatus] = {}
 # Active download tasks (for cancellation)
 active_tasks: Dict[str, asyncio.Task] = {}
 
+# Limit concurrent downloads
+download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+
 
 @app.on_event("startup")
 async def startup_event():
     """Check dependencies and initialize on startup."""
-    # Check for ffmpeg
     if not shutil.which("ffmpeg"):
         raise RuntimeError(
             "ffmpeg not found. Please install ffmpeg and ensure it's in your PATH.\n"
@@ -62,20 +71,24 @@ async def startup_event():
             "  - macOS: brew install ffmpeg\n"
             "  - Linux: sudo apt install ffmpeg (Ubuntu/Debian) or sudo yum install ffmpeg (RHEL/CentOS)"
         )
-    
-    # Create downloads directory
+
     DOWNLOAD_DIR.mkdir(exist_ok=True)
-    
+
     print("✓ MediaGrab backend ready")
     print(f"✓ ffmpeg found at: {shutil.which('ffmpeg')}")
     print(f"✓ Download directory: {DOWNLOAD_DIR.absolute()}")
-    
-    # Check for cookies file
-    if COOKIES_FILE.exists():
-        print(f"✓ YouTube cookies loaded from: {COOKIES_FILE.absolute()}")
+
+    deno_path = shutil.which("deno")
+    if deno_path:
+        print(f"✓ Deno JS runtime found at: {deno_path}")
     else:
-        print("⚠ No cookies.txt found - YouTube downloads may fail with bot detection")
-        print("  See COOKIES_HOWTO.md for instructions on exporting cookies")
+        print("⚠ Deno not found on PATH - some YouTube formats may require a JS runtime")
+
+    if BGUTIL_POT_PROVIDER_URL:
+        print(f"✓ PO Token provider configured: {BGUTIL_POT_PROVIDER_URL}")
+
+    if COOKIES_FILE.is_file():
+        print(f"✓ Optional cookies file loaded from: {COOKIES_FILE.absolute()}")
 
 
 @app.get("/")
@@ -105,67 +118,58 @@ async def get_media_info(url: str) -> MediaInfo:
     try:
         source = detect_source(url)
         is_playlist = is_playlist_url(url, source)
-        print("------------------------------- Source and is_playlist -------------------------------")
         if source in ["youtube", "soundcloud"]:
-            # Use yt-dlp to extract info
-            ydl_opts = {
-                "quiet": True,
-                "no_warnings": True,
-                "extract_flat": True,  # fast — don't download, just list
-                # Android Creator client bypasses bot detection
-                "extractor_args": {"youtube": {"player_client": ["android_creator", "android", "web"]}},
-            }
-            
-            # Add cookies if available
-            if COOKIES_FILE.exists():
-                ydl_opts["cookiefile"] = str(COOKIES_FILE)
-            
-            # Add po_token if set (required for Docker/VPS deployments)
-            if YOUTUBE_PO_TOKEN and YOUTUBE_VISITOR_DATA:
-                ydl_opts["extractor_args"]["youtube"]["po_token"] = YOUTUBE_PO_TOKEN
-                ydl_opts["extractor_args"]["youtube"]["visitor_data"] = YOUTUBE_VISITOR_DATA
-                print("[INFO] Using YouTube po_token for server deployment")
-            
+            ydl_opts = build_base_ytdlp_opts({
+                "extract_flat": "in_playlist",
+            })
+
             def _extract():
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     return ydl.extract_info(url, download=False)
-            
+
             # Run in thread pool with timeout
             try:
                 info = await asyncio.wait_for(
                     asyncio.to_thread(_extract),
-                    timeout=8.0
+                    timeout=25.0
                 )
             except asyncio.TimeoutError:
                 raise HTTPException(status_code=408, detail="Request timeout - URL took too long to analyze")
-            
+
+            if not info:
+                raise HTTPException(status_code=404, detail="Could not extract media information")
+
             if is_playlist and 'entries' in info:
-                # Playlist
+                entries = [e for e in info['entries'] if e is not None]
                 title = info.get('title', 'Unknown Playlist')
-                thumbnail = info.get('thumbnail')
-                track_count = len(info['entries'])
-                
+                thumbnail = info.get('thumbnail') or (entries[0].get('thumbnail') if entries else None)
+                uploader = info.get('uploader') or info.get('channel')
+
                 return MediaInfo(
                     title=title,
                     thumbnail=thumbnail,
                     duration=None,
                     source=source,
                     is_playlist=True,
-                    track_count=track_count,
+                    track_count=len(entries),
+                    uploader=uploader,
                 )
             else:
-                # Single video/track
                 title = info.get('title', 'Unknown')
                 thumbnail = info.get('thumbnail')
                 duration_sec = info.get('duration')
-                
-                # Format duration
+                uploader = info.get('uploader') or info.get('channel')
+                raw_desc = info.get('description')
+                description = (
+                    raw_desc[:240] + "..." if raw_desc and len(raw_desc) > 240 else raw_desc
+                )
+
                 if duration_sec:
                     mins, secs = divmod(int(duration_sec), 60)
                     duration = f"{mins}:{secs:02d}"
                 else:
                     duration = None
-                
+
                 return MediaInfo(
                     title=title,
                     thumbnail=thumbnail,
@@ -173,6 +177,8 @@ async def get_media_info(url: str) -> MediaInfo:
                     source=source,
                     is_playlist=False,
                     track_count=None,
+                    uploader=uploader,
+                    description=description,
                 )
         
         elif source == "spotify":
@@ -289,6 +295,8 @@ async def get_media_info(url: str) -> MediaInfo:
         else:
             raise HTTPException(status_code=422, detail=f"Unsupported source: {source}")
     
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -323,7 +331,6 @@ async def start_download(request: DownloadRequest) -> dict:
         is_playlist=is_playlist,
         source=source,
     )
-    
     # Launch background task
     task = asyncio.create_task(run_download(job_id, request))
     active_tasks[job_id] = task
@@ -498,15 +505,14 @@ async def delete_job(job_id: str):
         if not task.done():
             task.cancel()
         del active_tasks[job_id]
-    
+
     # Delete files
     job_dir = DOWNLOAD_DIR / job_id
     if job_dir.exists():
         shutil.rmtree(job_dir)
-    
-    # Remove from jobs dict
+
     del jobs[job_id]
-    
+
     return None
 
 
@@ -540,42 +546,60 @@ async def run_download(job_id: str, request: DownloadRequest):
         # Determine source
         source = detect_source(request.url)
         is_playlist = is_playlist_url(request.url, source)
-        
+
         job.source = source
         job.is_playlist = is_playlist
-        job.status = "downloading"
-        
-        # Download based on source
-        files = []
-        
-        if source in ["youtube", "soundcloud"]:
-            files = await download_ytdlp(
-                request.url,
-                request.mode,
-                request.format,
-                request.quality,
-                output_dir,
-                progress_callback
-            )
-        
-        elif source == "spotify":
-            files = await download_spotify(
-                request.url,
-                request.format,
-                output_dir,
-                progress_callback
-            )
-        
-        elif source == "podcast":
-            # For podcast, we'd need episode URLs
-            # This would typically be called with specific episode URLs from the frontend
-            # For now, assume it's a single episode URL or handle feed
-            files = await download_podcast_episode(
-                request.url,
-                output_dir,
-                progress_callback,
-                title="podcast_episode"
-            )
+
+        async with download_semaphore:
+            job.status = "downloading"
+
+            files = []
+
+            if source in ["youtube", "soundcloud"]:
+                files = await download_ytdlp(
+                    request.url,
+                    request.mode,
+                    request.format,
+                    request.quality,
+                    output_dir,
+                    progress_callback
+                )
+
+            elif source == "spotify":
+                files = await download_spotify(
+                    request.url,
+                    request.format,
+                    output_dir,
+                    progress_callback
+                )
+
+            elif source == "podcast":
+                # If URL is an RSS feed, download its episodes (up to 20); otherwise download direct audio URL
+                parsed_feed = await asyncio.to_thread(feedparser.parse, request.url)
+                ep_urls = []
+                ep_titles = []
+                for entry in getattr(parsed_feed, "entries", [])[:20]:
+                    for enclosure in entry.get("enclosures", []):
+                        if "audio" in enclosure.get("type", "") and enclosure.get("href"):
+                            ep_urls.append(enclosure["href"])
+                            ep_titles.append(entry.get("title", "Episode"))
+                            break
+
+                if ep_urls:
+                    files = await download_podcast_feed(
+                        request.url,
+                        ep_urls,
+                        output_dir,
+                        progress_callback,
+                        episode_titles=ep_titles,
+                    )
+                else:
+                    files = await download_podcast_episode(
+                        request.url,
+                        output_dir,
+                        progress_callback,
+                        title="podcast_episode"
+                    )
         
         if not files:
             raise Exception("No files were downloaded")
@@ -591,6 +615,7 @@ async def run_download(job_id: str, request: DownloadRequest):
             job.filename = files[0].name
         else:
             job.filename = f"{source}_download"
+
         
     except asyncio.CancelledError:
         job.status = "error"
