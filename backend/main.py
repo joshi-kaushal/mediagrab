@@ -5,12 +5,13 @@ Main application with all API endpoints.
 
 import asyncio
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Dict
 import feedparser
 import yt_dlp
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 
@@ -53,11 +54,25 @@ app.add_middleware(
 # In-memory job store
 jobs: Dict[str, JobStatus] = {}
 
+# Per-job Condition and monotonic version for SSE subscribers
+job_conditions: Dict[str, asyncio.Condition] = {}
+job_versions: Dict[str, int] = {}
+
 # Active download tasks (for cancellation)
 active_tasks: Dict[str, asyncio.Task] = {}
 
 # Limit concurrent downloads
 download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+
+
+async def notify_job_update(job_id: str) -> None:
+    """Increment job version and wake any SSE subscribers waiting on this job."""
+    cond = job_conditions.get(job_id)
+    if cond is None:
+        return
+    async with cond:
+        job_versions[job_id] = job_versions.get(job_id, 0) + 1
+        cond.notify_all()
 
 
 @app.on_event("startup")
@@ -323,7 +338,7 @@ async def start_download(request: DownloadRequest) -> dict:
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     
-    # Create initial job status
+    # Create initial job status and SSE notifier
     jobs[job_id] = JobStatus(
         job_id=job_id,
         status="queued",
@@ -331,11 +346,108 @@ async def start_download(request: DownloadRequest) -> dict:
         is_playlist=is_playlist,
         source=source,
     )
+    job_conditions[job_id] = asyncio.Condition()
+    job_versions[job_id] = 0
+
     # Launch background task
     task = asyncio.create_task(run_download(job_id, request))
     active_tasks[job_id] = task
     
     return {"job_id": job_id}
+
+
+@app.get("/api/events/{job_id}")
+async def stream_job_events(job_id: str, request: Request):
+    """
+    Stream real-time JobStatus updates over Server-Sent Events (SSE).
+    """
+    if job_id not in jobs:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    def format_sse(job_status: JobStatus) -> str:
+        return f"event: status\ndata: {job_status.model_dump_json()}\n\n"
+
+    def cancelled_sse() -> str:
+        return format_sse(
+            JobStatus(
+                job_id=job_id,
+                status="error",
+                progress=0.0,
+                error="Download cancelled",
+            )
+        )
+
+    async def event_generator():
+        cond = job_conditions.get(job_id)
+        last_version = job_versions.get(job_id, 0)
+        job = jobs.get(job_id)
+        if job is None:
+            return
+
+        # Emit initial snapshot immediately (handles late connect / reconnect)
+        last_status = job.status
+        last_sent_at = time.monotonic()
+        yield format_sse(job)
+
+        if job.status in ("done", "error") or cond is None:
+            return
+
+        throttle_seconds = 0.2
+
+        while True:
+            if await request.is_disconnected():
+                break
+
+            try:
+                async with cond:
+                    await asyncio.wait_for(
+                        cond.wait_for(
+                            lambda: job_versions.get(job_id, -1) != last_version
+                            or job_id not in jobs
+                        ),
+                        timeout=15.0,
+                    )
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+
+            job = jobs.get(job_id)
+            if job is None:
+                yield cancelled_sse()
+                break
+
+            current_version = job_versions.get(job_id, last_version)
+
+            # Throttle high-frequency progress ticks while flushing state changes immediately
+            is_terminal = job.status in ("done", "error")
+            status_changed = job.status != last_status
+            elapsed = time.monotonic() - last_sent_at
+            if not is_terminal and not status_changed and elapsed < throttle_seconds:
+                await asyncio.sleep(throttle_seconds - elapsed)
+                job = jobs.get(job_id)
+                if job is None:
+                    yield cancelled_sse()
+                    break
+                current_version = job_versions.get(job_id, current_version)
+                is_terminal = job.status in ("done", "error")
+
+            last_version = current_version
+            last_status = job.status
+            last_sent_at = time.monotonic()
+            yield format_sse(job)
+
+            if is_terminal:
+                break
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/status/{job_id}")
@@ -506,11 +618,19 @@ async def delete_job(job_id: str):
             task.cancel()
         del active_tasks[job_id]
 
+    # Notify any active SSE subscribers before removing the job
+    jobs[job_id].status = "error"
+    jobs[job_id].error = "Download cancelled"
+    await notify_job_update(job_id)
+
     # Delete files
     job_dir = DOWNLOAD_DIR / job_id
     if job_dir.exists():
         shutil.rmtree(job_dir)
 
+    # Clean up job state
+    job_conditions.pop(job_id, None)
+    job_versions.pop(job_id, None)
     del jobs[job_id]
 
     return None
@@ -542,6 +662,7 @@ async def run_download(job_id: str, request: DownloadRequest):
                 job.status = "downloading"
             else:
                 job.status = "processing"
+            await notify_job_update(job_id)
         
         # Determine source
         source = detect_source(request.url)
@@ -552,6 +673,7 @@ async def run_download(job_id: str, request: DownloadRequest):
 
         async with download_semaphore:
             job.status = "downloading"
+            await notify_job_update(job_id)
 
             files = []
 
@@ -616,10 +738,12 @@ async def run_download(job_id: str, request: DownloadRequest):
         else:
             job.filename = f"{source}_download"
 
+        await notify_job_update(job_id)
         
     except asyncio.CancelledError:
         job.status = "error"
         job.error = "Download cancelled"
+        await notify_job_update(job_id)
         # Clean up
         if output_dir.exists():
             shutil.rmtree(output_dir)
@@ -628,6 +752,7 @@ async def run_download(job_id: str, request: DownloadRequest):
         job.status = "error"
         job.error = str(e)
         print(f"Download error for job {job_id}: {e}")
+        await notify_job_update(job_id)
         # Clean up on error
         if output_dir.exists():
             shutil.rmtree(output_dir)
