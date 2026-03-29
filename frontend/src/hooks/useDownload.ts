@@ -1,81 +1,120 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { startDownload, getJobStatus, cancelJob, getFileUrl, type DownloadRequest, type JobStatus } from '#/lib/api';
+import {
+  startDownload,
+  getJobStatus,
+  cancelJob,
+  getJobEventsUrl,
+  getFileUrl,
+  type DownloadRequest,
+  type JobStatus,
+} from '#/lib/api';
+
+function triggerBrowserDownload(jobId: string, filename: string | null) {
+  const fileUrl = getFileUrl(jobId);
+  const a = document.createElement('a');
+  a.href = fileUrl;
+  a.download = filename || '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
 
 export function useDownload() {
   const [jobId, setJobId] = useState<string | null>(null);
   const [status, setStatus] = useState<JobStatus | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const pollStatus = useCallback(async (id: string) => {
-    try {
-      const jobStatus = await getJobStatus(id);
-      setStatus(jobStatus);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const downloadedJobRef = useRef<string | null>(null);
+  const errorCountRef = useRef(0);
 
-      if (jobStatus.status === 'done') {
-        setIsDownloading(false);
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
-        
-        // Trigger download
-        const fileUrl = getFileUrl(id);
-        const a = document.createElement('a');
-        a.href = fileUrl;
-        a.download = jobStatus.filename || '';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      } else if (jobStatus.status === 'error') {
-        setIsDownloading(false);
-        setError(jobStatus.error || 'Download failed');
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to get job status');
-      setIsDownloading(false);
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
-      }
+  const closeStream = useCallback(() => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
     }
   }, []);
 
-  const startNewDownload = useCallback(async (request: DownloadRequest) => {
-    setError(null);
-    setIsDownloading(true);
-    setStatus(null);
-    
-    try {
-      const { job_id } = await startDownload(request);
-      setJobId(job_id);
-      
-      // Start polling for status
-      pollingIntervalRef.current = setInterval(() => {
-        pollStatus(job_id);
-      }, 1000);
-      
-      // Initial poll
-      pollStatus(job_id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start download');
-      setIsDownloading(false);
-    }
-  }, [pollStatus]);
+  const handleJobStatus = useCallback(
+    (id: string, jobStatus: JobStatus) => {
+      setStatus(jobStatus);
+
+      if (jobStatus.status === 'done') {
+        closeStream();
+        setIsDownloading(false);
+        if (downloadedJobRef.current !== id) {
+          downloadedJobRef.current = id;
+          triggerBrowserDownload(id, jobStatus.filename);
+        }
+      } else if (jobStatus.status === 'error') {
+        closeStream();
+        setIsDownloading(false);
+        setError(jobStatus.error || 'Download failed');
+      }
+    },
+    [closeStream]
+  );
+
+  const startNewDownload = useCallback(
+    async (request: DownloadRequest) => {
+      closeStream();
+      downloadedJobRef.current = null;
+      errorCountRef.current = 0;
+      setError(null);
+      setIsDownloading(true);
+      setStatus(null);
+
+      try {
+        const { job_id } = await startDownload(request);
+        setJobId(job_id);
+
+        const es = new EventSource(getJobEventsUrl(job_id));
+        eventSourceRef.current = es;
+
+        es.addEventListener('status', (event) => {
+          errorCountRef.current = 0;
+          try {
+            const jobStatus = JSON.parse((event as MessageEvent).data) as JobStatus;
+            handleJobStatus(job_id, jobStatus);
+          } catch {
+            // Ignore malformed event payloads
+          }
+        });
+
+        es.onerror = async () => {
+          // Ignore errors if stream was already closed intentionally
+          if (eventSourceRef.current !== es) {
+            return;
+          }
+
+          errorCountRef.current += 1;
+
+          // Allow brief native EventSource reconnects unless closed or repeated failures
+          if (es.readyState === EventSource.CLOSED || errorCountRef.current >= 3) {
+            closeStream();
+            try {
+              const latest = await getJobStatus(job_id);
+              handleJobStatus(job_id, latest);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Lost connection to download stream');
+              setIsDownloading(false);
+            }
+          }
+        };
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to start download');
+        setIsDownloading(false);
+      }
+    },
+    [closeStream, handleJobStatus]
+  );
 
   const cancel = useCallback(async () => {
     if (jobId) {
+      closeStream();
       try {
         await cancelJob(jobId);
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
         setIsDownloading(false);
         setJobId(null);
         setStatus(null);
@@ -83,26 +122,23 @@ export function useDownload() {
         setError(err instanceof Error ? err.message : 'Failed to cancel download');
       }
     }
-  }, [jobId]);
+  }, [closeStream, jobId]);
 
   const reset = useCallback(() => {
-    if (pollingIntervalRef.current) {
-      clearInterval(pollingIntervalRef.current);
-      pollingIntervalRef.current = null;
-    }
+    closeStream();
+    downloadedJobRef.current = null;
+    errorCountRef.current = 0;
     setJobId(null);
     setStatus(null);
     setIsDownloading(false);
     setError(null);
-  }, []);
+  }, [closeStream]);
 
   useEffect(() => {
     return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-      }
+      closeStream();
     };
-  }, []);
+  }, [closeStream]);
 
   return {
     jobId,

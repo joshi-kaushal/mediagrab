@@ -84,6 +84,10 @@ export async function cancelJob(jobId: string): Promise<void> {
   }
 }
 
+export function getJobEventsUrl(jobId: string): string {
+  return `${API_URL}/api/events/${encodeURIComponent(jobId)}`;
+}
+
 export function getFileUrl(jobId: string): string {
   return `${API_URL}/api/file/${encodeURIComponent(jobId)}`;
 }
