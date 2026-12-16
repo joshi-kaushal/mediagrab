@@ -5,8 +5,8 @@ import { EXTERNAL_LINKS } from '#/lib/constants'
 export default function Footer() {
   return (
     <footer className="mt-auto border-t border-border/80 bg-card/50">
-      <div className="container mx-auto max-w-5xl px-4 py-10">
-        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="container mx-auto max-w-5xl px-4 py-8 sm:py-10">
+        <div className="grid gap-6 sm:grid-cols-2 sm:gap-8 lg:grid-cols-4">
           <div className="space-y-3 lg:col-span-2">
             <div className="inline-flex items-center gap-2">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -29,11 +29,11 @@ export default function Footer() {
             <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Navigation
             </h2>
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-1 text-sm">
               <li>
                 <Link
                   to="/"
-                  className="text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center text-foreground/85 transition hover:text-primary"
                 >
                   Downloader
                 </Link>
@@ -41,7 +41,7 @@ export default function Footer() {
               <li>
                 <a
                   href="/#features"
-                  className="text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center text-foreground/85 transition hover:text-primary"
                 >
                   Features
                 </a>
@@ -49,7 +49,7 @@ export default function Footer() {
               <li>
                 <a
                   href="/#faq"
-                  className="text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center text-foreground/85 transition hover:text-primary"
                 >
                   FAQ
                 </a>
@@ -57,7 +57,7 @@ export default function Footer() {
               <li>
                 <Link
                   to="/privacy"
-                  className="text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center text-foreground/85 transition hover:text-primary"
                 >
                   Privacy Policy
                 </Link>
@@ -69,13 +69,13 @@ export default function Footer() {
             <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Links
             </h2>
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-1 text-sm">
               <li>
                 <a
                   href={EXTERNAL_LINKS.github}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center gap-1.5 text-foreground/85 transition hover:text-primary"
                 >
                   <Github className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>GitHub Repository</span>
@@ -87,7 +87,7 @@ export default function Footer() {
                   href={EXTERNAL_LINKS.project}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-foreground/85 transition hover:text-primary"
+                  className="inline-flex min-h-9 items-center gap-1.5 text-foreground/85 transition hover:text-primary"
                 >
                   <span>Project Showcase</span>
                   <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
@@ -97,7 +97,7 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="mt-8 flex flex-col gap-2 border-t border-border/70 pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-6 flex flex-col gap-3 border-t border-border/70 pt-5 text-xs text-muted-foreground sm:mt-8 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:pt-6">
           <p>
             Please respect copyright laws and platform terms—download only content you
             have permission to save.

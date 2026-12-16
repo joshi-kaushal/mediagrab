@@ -75,7 +75,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <HeadContent />
       </head>
-      <body className="min-h-screen flex flex-col font-sans antialiased [overflow-wrap:anywhere] selection:bg-primary/20 selection:text-foreground">
+      <body className="min-h-screen min-h-dvh flex flex-col overflow-x-clip font-sans antialiased [overflow-wrap:anywhere] selection:bg-primary/20 selection:text-foreground">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:shadow-lg"
@@ -84,7 +84,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         </a>
         <TanStackQueryProvider>
           <Header />
-          <div className="flex-1 flex flex-col">{children}</div>
+          <div className="flex min-w-0 flex-1 flex-col">{children}</div>
           <Footer />
           <TanStackDevtools
             config={{
