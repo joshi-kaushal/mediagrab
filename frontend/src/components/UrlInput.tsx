@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
 import { Button } from '#/components/ui/button'
 import type { MediaSource } from '#/lib/api'
-import { PLATFORM_META } from '#/lib/constants'
+import { getPlatformDisplay } from '#/lib/constants'
 import { cn, detectUrlSource } from '#/lib/utils'
 import {
   ClipboardPaste,
+  Globe,
   Loader2,
   Music,
   Podcast,
@@ -19,13 +20,22 @@ interface UrlInputProps {
   onChange?: (url: string) => void
   isLoading?: boolean
   source?: MediaSource | null
+  sourceLabel?: string | null
 }
 
-const sourceIcons: Record<MediaSource, React.ReactNode> = {
-  youtube: <Youtube className="h-3.5 w-3.5" aria-hidden="true" />,
-  spotify: <Music className="h-3.5 w-3.5" aria-hidden="true" />,
-  soundcloud: <Radio className="h-3.5 w-3.5" aria-hidden="true" />,
-  podcast: <Podcast className="h-3.5 w-3.5" aria-hidden="true" />,
+function getSourceIcon(source: string) {
+  switch (source) {
+    case 'youtube':
+      return <Youtube className="h-3.5 w-3.5" aria-hidden="true" />
+    case 'spotify':
+      return <Music className="h-3.5 w-3.5" aria-hidden="true" />
+    case 'soundcloud':
+      return <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+    case 'podcast':
+      return <Podcast className="h-3.5 w-3.5" aria-hidden="true" />
+    default:
+      return <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+  }
 }
 
 export function UrlInput({
@@ -33,6 +43,7 @@ export function UrlInput({
   onChange,
   isLoading,
   source,
+  sourceLabel,
 }: UrlInputProps) {
   const [url, setUrl] = useState('')
   const [clipboardError, setClipboardError] = useState(false)
@@ -40,6 +51,9 @@ export function UrlInput({
   const hintId = useId()
 
   const activeSource = source ?? detectUrlSource(url)
+  const badge = activeSource
+    ? getPlatformDisplay(activeSource, source ? sourceLabel : undefined)
+    : null
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -83,10 +97,10 @@ export function UrlInput({
     <form
       onSubmit={handleSubmit}
       className="w-full"
-      aria-label="Media URL lookup"
+      aria-label="Universal link lookup"
     >
       <label htmlFor={inputId} className="sr-only">
-        Media URL (YouTube, Spotify, SoundCloud, or Podcast RSS feed)
+        Any URL (video, music, podcast, image gallery, article, or direct file)
       </label>
 
       <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -103,7 +117,7 @@ export function UrlInput({
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Paste a YouTube, Spotify, SoundCloud, or Podcast RSS URL..."
+            placeholder="Paste any link — video, music, podcast, gallery, or article..."
             value={url}
             onChange={handleChange}
             disabled={isLoading}
@@ -111,15 +125,15 @@ export function UrlInput({
             className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-base"
           />
 
-          {activeSource && (
+          {badge && (
             <span
               className={cn(
                 'hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold sm:inline-flex',
-                PLATFORM_META[activeSource].badgeClass,
+                badge.badgeClass,
               )}
             >
-              {sourceIcons[activeSource]}
-              <span>{PLATFORM_META[activeSource].label}</span>
+              {getSourceIcon(badge.id)}
+              <span>{badge.label}</span>
             </span>
           )}
 
@@ -162,7 +176,7 @@ export function UrlInput({
           ) : (
             <>
               <Search className="h-4 w-4" aria-hidden="true" />
-              <span>Fetch Info</span>
+              <span>Grab Info</span>
             </>
           )}
         </Button>
@@ -173,11 +187,11 @@ export function UrlInput({
         className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
       >
         <span>
-          Supports YouTube videos &amp; playlists, Spotify tracks &amp; albums,
-          SoundCloud sets, and Podcast RSS feeds.
+          Works with YouTube, Spotify, X, Reddit, Instagram, TikTok, SoundCloud,
+          Podcasts, image galleries &amp; web articles.
         </span>
         {clipboardError && (
-          <span className="text-warm font-medium" role="status">
+          <span className="font-medium text-warm" role="status">
             Clipboard access blocked—paste directly with Ctrl+V / Cmd+V.
           </span>
         )}

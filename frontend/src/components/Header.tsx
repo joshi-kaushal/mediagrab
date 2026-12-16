@@ -19,7 +19,7 @@ export default function Header() {
               MediaGrab
             </span>
             <span className="hidden text-[11px] font-medium text-muted-foreground sm:block">
-              YouTube · Spotify · SoundCloud · Podcasts
+              Universal Link Grabber · Video, Audio, Galleries &amp; Docs
             </span>
           </span>
         </Link>

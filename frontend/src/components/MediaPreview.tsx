@@ -1,8 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { type MediaInfo } from '#/lib/api'
-import { PLATFORM_META } from '#/lib/constants'
+import { getPlatformDisplay } from '#/lib/constants'
 import { cn } from '#/lib/utils'
-import { Clock, Disc3, ListMusic, User } from 'lucide-react'
+import {
+  Clock,
+  Disc3,
+  FileText,
+  Images,
+  ListMusic,
+  User,
+} from 'lucide-react'
 import { Card, CardContent } from './ui/card'
 
 interface MediaPreviewProps {
@@ -11,7 +18,18 @@ interface MediaPreviewProps {
 
 export function MediaPreview({ media }: MediaPreviewProps) {
   const [imgFailed, setImgFailed] = useState(false)
-  const platform = PLATFORM_META[media.source]
+  const platform = getPlatformDisplay(media.source, media.source_label)
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [media.thumbnail])
+
+  const countLabel =
+    media.media_kind === 'gallery'
+      ? `${media.track_count} ${media.track_count === 1 ? 'file' : 'files'}`
+      : media.source === 'podcast'
+        ? `${media.track_count} episodes`
+        : `${media.track_count} items (ZIP)`
 
   return (
     <Card className="w-full overflow-hidden border-border/90 bg-card/95 shadow-sm">
@@ -21,14 +39,21 @@ export function MediaPreview({ media }: MediaPreviewProps) {
           <div className="shrink-0">
             {media.thumbnail && !imgFailed ? (
               <img
+                key={media.thumbnail}
                 src={media.thumbnail}
-                alt={`Cover art for ${media.title}`}
+                alt={`Preview for ${media.title}`}
                 onError={() => setImgFailed(true)}
                 className="aspect-video w-full rounded-xl border border-border/60 object-cover sm:h-36 sm:w-52"
               />
             ) : (
               <div className="flex aspect-video w-full items-center justify-center rounded-xl border border-border/60 bg-muted sm:h-36 sm:w-52">
-                <Disc3 className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
+                {media.media_kind === 'article' ? (
+                  <FileText className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
+                ) : media.media_kind === 'gallery' ? (
+                  <Images className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
+                ) : (
+                  <Disc3 className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
+                )}
               </div>
             )}
           </div>
@@ -36,24 +61,18 @@ export function MediaPreview({ media }: MediaPreviewProps) {
           {/* Info */}
           <div className="min-w-0 flex-1 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              {platform && (
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold',
-                    platform.badgeClass,
-                  )}
-                >
-                  {platform.label}
-                </span>
-              )}
-              {media.is_playlist && (
+              <span
+                className={cn(
+                  'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+                  platform.badgeClass,
+                )}
+              >
+                {platform.label}
+              </span>
+              {(media.is_playlist || (media.track_count && media.track_count > 1)) && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
                   <ListMusic className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    {media.track_count
-                      ? `${media.track_count} items (ZIP)`
-                      : 'Collection (ZIP)'}
-                  </span>
+                  <span>{media.track_count ? countLabel : 'Collection (ZIP)'}</span>
                 </span>
               )}
             </div>

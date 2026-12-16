@@ -6,20 +6,21 @@ import { DownloadOptions } from '#/components/DownloadOptions'
 import { ProgressCard } from '#/components/ProgressCard'
 import { useMediaInfo } from '#/hooks/useMediaInfo'
 import { useDownload } from '#/hooks/useDownload'
-import { EXTERNAL_LINKS, PLATFORM_META } from '#/lib/constants'
+import { EXTERNAL_LINKS, SHOWCASE_CATEGORIES } from '#/lib/constants'
 import { cn, debounce, isValidUrl } from '#/lib/utils'
 import {
   Activity,
+  AlertCircle,
   Archive,
   ArrowUpRight,
   ChevronDown,
   Code2,
   Cpu,
+  FileText,
   Github,
-  Lock,
+  Globe,
+  Images,
   Music,
-  Podcast,
-  Radio,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -30,6 +31,12 @@ export const Route = createFileRoute('/')({ component: App })
 
 const FEATURES = [
   {
+    icon: Globe,
+    title: '1,000+ Sites & Any Link',
+    description:
+      'Works with YouTube, X/Twitter, Reddit, Instagram, TikTok, Spotify, SoundCloud, Podcasts, image galleries, and blog articles.',
+  },
+  {
     icon: Activity,
     title: 'Real-Time SSE Progress',
     description:
@@ -37,81 +44,75 @@ const FEATURES = [
   },
   {
     icon: Archive,
-    title: 'Streaming Playlist ZIPs',
+    title: 'Streaming ZIP Archives',
     description:
-      'Playlists, albums, and podcast feeds are packaged into a chunked ZIP archive as they stream to your browser.',
+      'Playlists, albums, podcast feeds, and multi-image galleries are streamed as chunked ZIP archives.',
   },
   {
     icon: Cpu,
-    title: 'Lossless Audio & HD Video',
+    title: 'Audio, Video, Images & Docs',
     description:
-      'Export MP3, M4A, or lossless FLAC audio, or merge up to 1080p/best MP4 video with embedded metadata.',
-  },
-  {
-    icon: Lock,
-    title: 'No Sign-In Required',
-    description:
-      'Paste any public link and go—no user accounts, no login walls, and no browser cookies stored.',
+      'Grab MP3, M4A, lossless FLAC, MP4 video, original photos, or clean Markdown/HTML articles.',
   },
   {
     icon: Trash2,
     title: 'Automatic Cleanup',
     description:
-      'Downloaded files are removed right after transfer, and abandoned jobs expire automatically after 30 minutes.',
+      'Single files and ZIPs are deleted right after delivery, and uncollected jobs expire after 30 minutes.',
   },
   {
     icon: Code2,
     title: 'Open Source & Self-Hostable',
     description:
-      'Single Docker container powered by FastAPI, yt-dlp, ffmpeg, Deno, and React—easy to run anywhere.',
+      'Single Docker container powered by FastAPI, yt-dlp, gallery-dl, trafilatura, ffmpeg, Deno, and React.',
   },
 ] as const
 
 const STEPS = [
   {
     step: '01',
-    title: 'Paste a media link',
+    title: 'Paste any URL',
     description:
-      'Drop in a YouTube video or playlist, Spotify track/album, SoundCloud link, or Podcast RSS feed.',
+      'Drop in a video, song, playlist, podcast RSS feed, social photo post, direct file, or web article.',
   },
   {
     step: '02',
-    title: 'Pick format & quality',
+    title: 'Pick format & mode',
     description:
-      'Preview title, cover art, and duration, then choose MP3, M4A, FLAC, or MP4 resolution.',
+      'MediaGrab detects what the link contains and surfaces audio, video, gallery, or article export options.',
   },
   {
     step: '03',
     title: 'Stream & save',
     description:
-      'Watch live progress via SSE. Your browser saves the file automatically when processing finishes.',
+      'Watch live progress via SSE. Your browser saves the file or ZIP automatically when processing finishes.',
   },
 ] as const
 
 const FAQS = [
   {
+    q: 'What types of links does MediaGrab support?',
+    a: 'Videos and audio from 1,000+ yt-dlp sites (YouTube, X/Twitter, Reddit, Instagram Reels, TikTok, Twitch, Vimeo, SoundCloud), Spotify tracks/playlists, Podcast RSS feeds, image galleries (Instagram, Reddit, X, Imgur), direct media/PDF files, and readable web articles (exported as Markdown, HTML, or TXT).',
+  },
+  {
     q: 'Are my URLs or downloaded files saved on the server?',
-    a: 'No. Single files are deleted immediately after transfer, playlist ZIPs are deleted as soon as streaming completes, and any uncollected temp files are purged automatically after 30 minutes.',
+    a: 'No. Single files are deleted immediately after transfer, playlist/gallery ZIPs are deleted as soon as streaming completes, and any uncollected temp files are purged automatically after 30 minutes.',
   },
   {
-    q: 'How are playlists and podcast feeds handled?',
-    a: 'Playlists, Spotify albums, SoundCloud sets, and Podcast RSS feeds (up to the 20 most recent episodes) are bundled into a single streaming ZIP download.',
-  },
-  {
-    q: 'Why can’t I choose MP4 video for Spotify or Podcasts?',
-    a: 'Spotify and Podcast RSS feeds only provide audio tracks/episodes, so MediaGrab locks the options to audio formats when those sources are detected.',
+    q: 'How are playlists, galleries, and podcast feeds handled?',
+    a: 'Multi-item collections—playlists, Spotify albums, podcast feeds (up to 20 recent episodes), and multi-photo galleries—are packaged into a single streaming ZIP download.',
   },
   {
     q: 'Can I inspect the code or host my own instance?',
-    a: 'Yes—MediaGrab is fully open source on GitHub and ships with a single multi-stage Dockerfile for local Docker or Railway deployment.',
+    a: 'Yes—MediaGrab is open source on GitHub and ships with a single multi-stage Dockerfile for local Docker or Railway deployment.',
   },
 ] as const
 
-const PLATFORM_ICONS = {
-  youtube: Youtube,
-  spotify: Music,
-  soundcloud: Radio,
-  podcast: Podcast,
+const CATEGORY_ICONS = {
+  video: Youtube,
+  music: Music,
+  gallery: Images,
+  article: FileText,
 } as const
 
 function App() {
@@ -144,6 +145,7 @@ function App() {
   } = useDownload()
 
   const handleUrlSubmit = (newUrl: string) => {
+    debouncedLookup.cancel()
     setUrl(newUrl)
     setActiveUrl(newUrl)
     reset()
@@ -152,6 +154,7 @@ function App() {
   const handleUrlChange = (newUrl: string) => {
     setUrl(newUrl)
     if (!newUrl.trim()) {
+      debouncedLookup.cancel()
       setActiveUrl('')
       reset()
       return
@@ -169,19 +172,19 @@ function App() {
         <div className="mx-auto max-w-3xl text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-semibold text-primary">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Open-source · Zero tracking · Instant ZIP playlists</span>
+            <span>Universal Link Grabber · Video, Audio, Galleries &amp; Articles</span>
           </div>
 
           <h1 className="font-display text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
-            Grab audio, video &amp; podcasts in{' '}
+            Grab media, galleries &amp; articles from{' '}
             <span className="bg-gradient-to-r from-primary to-chart-2 bg-clip-text text-transparent">
-              one clean click
+              almost any link
             </span>
           </h1>
 
           <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-            Paste a link from YouTube, Spotify, SoundCloud, or any Podcast RSS
-            feed. Pick MP3, M4A, FLAC, or MP4 and stream with real-time progress.
+            Paste a link from YouTube, X, Reddit, Instagram, Spotify, SoundCloud,
+            Podcasts, or any article—choose your format and download cleanly.
           </p>
         </div>
 
@@ -192,6 +195,7 @@ function App() {
             onChange={handleUrlChange}
             isLoading={loadingInfo}
             source={mediaInfo?.source}
+            sourceLabel={mediaInfo?.source_label}
           />
 
           {/* Loading State */}
@@ -201,7 +205,7 @@ function App() {
               aria-live="polite"
               className="mt-5 rounded-xl border border-border/70 bg-muted/50 px-4 py-3 text-center text-sm text-muted-foreground"
             >
-              Fetching media metadata...
+              Inspecting URL and detecting available formats...
             </div>
           )}
 
@@ -209,9 +213,10 @@ function App() {
           {infoError && (
             <div
               role="alert"
-              className="mt-5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+              className="mt-5 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
             >
-              {infoError}
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{infoError}</span>
             </div>
           )}
 
@@ -221,7 +226,7 @@ function App() {
               <MediaPreview media={mediaInfo} />
               <DownloadOptions
                 url={url || activeUrl}
-                source={mediaInfo.source}
+                media={mediaInfo}
                 onDownload={startDownload}
                 isDownloading={isDownloading}
               />
@@ -239,15 +244,16 @@ function App() {
           {downloadError && !status && (
             <div
               role="alert"
-              className="mt-5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+              className="mt-5 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
             >
-              {downloadError}
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{downloadError}</span>
             </div>
           )}
         </div>
       </section>
 
-      {/* Supported Platforms */}
+      {/* Supported Categories */}
       <section
         id="platforms"
         aria-labelledby="platforms-heading"
@@ -260,38 +266,38 @@ function App() {
                 id="platforms-heading"
                 className="font-display text-2xl font-bold tracking-tight sm:text-3xl"
               >
-                Supported Sources
+                One input, every format
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Automatic URL detection with source-aware formats.
+                Smart detection routes each URL to the right extractor automatically.
               </p>
             </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Object.values(PLATFORM_META).map((platform) => {
-              const Icon = PLATFORM_ICONS[platform.id]
+            {SHOWCASE_CATEGORIES.map((item) => {
+              const Icon = CATEGORY_ICONS[item.id]
               return (
                 <div
-                  key={platform.id}
+                  key={item.id}
                   className="flex flex-col justify-between rounded-2xl border border-border/80 bg-card p-5 shadow-xs transition hover:border-primary/40"
                 >
                   <div>
                     <span
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold',
-                        platform.badgeClass,
+                        item.badgeClass,
                       )}
                     >
                       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{platform.label}</span>
+                      <span>{item.label}</span>
                     </span>
                     <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                      {platform.summary}
+                      {item.summary}
                     </p>
                   </div>
                   <p className="mt-4 truncate rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-                    {platform.example}
+                    {item.example}
                   </p>
                 </div>
               )
@@ -315,8 +321,8 @@ function App() {
               Built for speed, clarity &amp; privacy
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground sm:text-base">
-              No bloated ad-filled download pages—just a clean interface wired
-              directly to fast server-side media pipelines.
+              No bloated ad-filled download pages—just one clean universal grabber
+              wired to fast server-side pipelines.
             </p>
           </div>
 
