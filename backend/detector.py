@@ -25,7 +25,7 @@ def detect_source(url: str) -> str:
         return "youtube"
     
     # Spotify
-    if "spotify.com" in url_lower:
+    if "spotify.com" in url_lower or "spotify.link" in url_lower or "spoti.fi" in url_lower:
         return "spotify"
     
     # SoundCloud

@@ -30,6 +30,7 @@ from models import (
     JobStatus,
 )
 from detector import detect_source, is_playlist_url
+from spotify import fetch_spotify_collection
 from downloader import (
     build_base_ytdlp_opts,
     download_ytdlp,
@@ -270,86 +271,50 @@ async def get_media_info(url: str) -> MediaInfo:
                 )
         
         elif source == "spotify":
-            # Use spotdl to get track information
             try:
-                from spotdl import Spotdl
-                
-                def _get_spotify_info():
-                    spotdl = Spotdl(
-                        client_id="your_client_id",  # spotdl will use default
-                        client_secret="your_client_secret",
-                    )
-                    songs = spotdl.search([url])
-                    return songs
-                
-                # Run in thread pool with timeout
-                try:
-                    songs = await asyncio.wait_for(
-                        asyncio.to_thread(_get_spotify_info),
-                        timeout=10.0
-                    )
-                except asyncio.TimeoutError:
-                    raise HTTPException(status_code=408, detail="Request timeout - Spotify API took too long")
-                
-                if not songs:
-                    raise HTTPException(status_code=404, detail="No tracks found for this Spotify URL")
-                
-                if is_playlist or len(songs) > 1:
-                    # Playlist/Album
-                    first_song = songs[0]
-                    # Try to get album/playlist name
-                    if hasattr(first_song, 'album_name'):
-                        title = first_song.album_name
-                    elif hasattr(first_song, 'list_name'):
-                        title = first_song.list_name
-                    else:
-                        title = f"Spotify Collection ({len(songs)} tracks)"
-                    
-                    # Get cover art from first song
-                    thumbnail = getattr(first_song, 'cover_url', None)
-                    
-                    return MediaInfo(
-                        title=title,
-                        thumbnail=thumbnail,
-                        duration=None,
-                        source="spotify",
-                        is_playlist=True,
-                        track_count=len(songs),
-                    )
-                else:
-                    # Single track
-                    song = songs[0]
-                    title = f"{song.artist} - {song.name}"
-                    thumbnail = getattr(song, 'cover_url', None)
-                    
-                    # Duration in seconds
-                    duration_sec = getattr(song, 'duration', None)
-                    if duration_sec:
-                        mins, secs = divmod(int(duration_sec), 60)
-                        duration = f"{mins}:{secs:02d}"
-                    else:
-                        duration = None
-                    
-                    return MediaInfo(
-                        title=title,
-                        thumbnail=thumbnail,
-                        duration=duration,
-                        source="spotify",
-                        is_playlist=False,
-                        track_count=None,
-                    )
-                    
-            except ImportError:
-                # Fallback if spotdl not available
-                raise HTTPException(
-                    status_code=500, 
-                    detail="spotdl not installed. Install with: pip install spotdl"
+                collection = await asyncio.wait_for(
+                    fetch_spotify_collection(url),
+                    timeout=12.0,
                 )
+            except asyncio.TimeoutError:
+                raise HTTPException(
+                    status_code=408,
+                    detail="Request timeout - Spotify metadata took too long",
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=404, detail=str(e))
             except Exception as e:
                 raise HTTPException(
                     status_code=500,
-                    detail=f"Failed to fetch Spotify info: {str(e)}"
+                    detail=f"Failed to fetch Spotify info: {str(e)}",
                 )
+
+            if collection.is_playlist:
+                return MediaInfo(
+                    title=collection.title,
+                    thumbnail=collection.thumbnail,
+                    duration=None,
+                    source="spotify",
+                    is_playlist=True,
+                    track_count=len(collection.tracks),
+                    uploader=collection.uploader,
+                )
+
+            track = collection.tracks[0]
+            duration = None
+            if track.duration_ms:
+                mins, secs = divmod(int(track.duration_ms // 1000), 60)
+                duration = f"{mins}:{secs:02d}"
+
+            return MediaInfo(
+                title=track.display_name,
+                thumbnail=collection.thumbnail,
+                duration=duration,
+                source="spotify",
+                is_playlist=False,
+                track_count=None,
+                uploader=collection.uploader,
+            )
         
         elif source == "podcast":
             # Parse the RSS feed
