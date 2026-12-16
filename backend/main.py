@@ -4,6 +4,7 @@ Main application with all API endpoints.
 """
 
 import asyncio
+import os
 import shutil
 import time
 import uuid
@@ -17,10 +18,10 @@ from fastapi.responses import StreamingResponse, FileResponse
 
 from config import (
     ALLOWED_ORIGINS,
-    BGUTIL_POT_PROVIDER_URL,
-    COOKIES_FILE,
     DOWNLOAD_DIR,
+    JOB_TTL_SECONDS,
     MAX_CONCURRENT_DOWNLOADS,
+    STATIC_DIR,
 )
 from models import (
     DownloadRequest,
@@ -57,16 +58,78 @@ jobs: Dict[str, JobStatus] = {}
 # Per-job Condition and monotonic version for SSE subscribers
 job_conditions: Dict[str, asyncio.Condition] = {}
 job_versions: Dict[str, int] = {}
+job_updated_at: Dict[str, float] = {}
 
 # Active download tasks (for cancellation)
 active_tasks: Dict[str, asyncio.Task] = {}
+
+# Background TTL cleanup task
+cleanup_task: asyncio.Task | None = None
 
 # Limit concurrent downloads
 download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
 
+def purge_job_state(job_id: str) -> None:
+    """Remove all in-memory state and downloaded files for a job."""
+    job_dir = DOWNLOAD_DIR / job_id
+    if job_dir.exists():
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+    job_conditions.pop(job_id, None)
+    job_versions.pop(job_id, None)
+    job_updated_at.pop(job_id, None)
+    jobs.pop(job_id, None)
+
+
+def prune_expired_jobs_once(ttl_seconds: float | None = None) -> int:
+    """Evict finished/errored jobs and orphaned download directories older than TTL."""
+    ttl = JOB_TTL_SECONDS if ttl_seconds is None else ttl_seconds
+    now_mono = time.monotonic()
+    now_wall = time.time()
+    removed = 0
+
+    for job_id, job in list(jobs.items()):
+        if job_id in active_tasks:
+            continue
+        if job.status not in ("done", "error"):
+            continue
+        last_update = job_updated_at.get(job_id, now_mono)
+        if now_mono - last_update >= ttl:
+            purge_job_state(job_id)
+            removed += 1
+
+    if DOWNLOAD_DIR.exists():
+        for entry in DOWNLOAD_DIR.iterdir():
+            if not entry.is_dir():
+                continue
+            job_id = entry.name
+            if job_id in jobs or job_id in active_tasks:
+                continue
+            try:
+                if now_wall - entry.stat().st_mtime >= ttl:
+                    shutil.rmtree(entry, ignore_errors=True)
+                    removed += 1
+            except OSError:
+                pass
+
+    return removed
+
+
+async def cleanup_expired_jobs() -> None:
+    """Periodically prune expired job metadata and uncollected download files."""
+    interval = max(1, min(60, JOB_TTL_SECONDS // 2))
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            prune_expired_jobs_once()
+        except Exception as e:
+            print(f"Error during TTL cleanup: {e}")
+
+
 async def notify_job_update(job_id: str) -> None:
     """Increment job version and wake any SSE subscribers waiting on this job."""
+    job_updated_at[job_id] = time.monotonic()
     cond = job_conditions.get(job_id)
     if cond is None:
         return
@@ -99,16 +162,26 @@ async def startup_event():
     else:
         print("⚠ Deno not found on PATH - some YouTube formats may require a JS runtime")
 
-    if BGUTIL_POT_PROVIDER_URL:
-        print(f"✓ PO Token provider configured: {BGUTIL_POT_PROVIDER_URL}")
-
-    if COOKIES_FILE.is_file():
-        print(f"✓ Optional cookies file loaded from: {COOKIES_FILE.absolute()}")
+    global cleanup_task
+    cleanup_task = asyncio.create_task(cleanup_expired_jobs())
 
 
-@app.get("/")
-async def root():
-    """Root endpoint."""
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cancel background cleanup task on shutdown."""
+    global cleanup_task
+    if cleanup_task is not None and not cleanup_task.done():
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+        cleanup_task = None
+
+
+@app.get("/api/health")
+async def health():
+    """Health check endpoint."""
     return {
         "name": "MediaGrab",
         "version": "2.0.0",
@@ -348,6 +421,7 @@ async def start_download(request: DownloadRequest) -> dict:
     )
     job_conditions[job_id] = asyncio.Condition()
     job_versions[job_id] = 0
+    job_updated_at[job_id] = time.monotonic()
 
     # Launch background task
     task = asyncio.create_task(run_download(job_id, request))
@@ -623,15 +697,8 @@ async def delete_job(job_id: str):
     jobs[job_id].error = "Download cancelled"
     await notify_job_update(job_id)
 
-    # Delete files
-    job_dir = DOWNLOAD_DIR / job_id
-    if job_dir.exists():
-        shutil.rmtree(job_dir)
-
-    # Clean up job state
-    job_conditions.pop(job_id, None)
-    job_versions.pop(job_id, None)
-    del jobs[job_id]
+    # Delete files and clean up job state
+    purge_job_state(job_id)
 
     return None
 
@@ -763,6 +830,35 @@ async def run_download(job_id: str, request: DownloadRequest):
             del active_tasks[job_id]
 
 
+@app.get("/{full_path:path}", include_in_schema=False)
+async def serve_frontend(full_path: str):
+    """
+    Serve built frontend static files and SPA fallback when STATIC_DIR is populated.
+    Falls back to API status JSON at '/' when running backend-only in development.
+    """
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    index_file = STATIC_DIR / "index.html"
+    if index_file.is_file():
+        if full_path:
+            static_root = STATIC_DIR.resolve()
+            candidate = (STATIC_DIR / full_path).resolve()
+            if candidate.is_relative_to(static_root) and candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(index_file)
+
+    if not full_path:
+        return {
+            "name": "MediaGrab",
+            "version": "2.0.0",
+            "status": "running",
+        }
+
+    raise HTTPException(status_code=404, detail="Not found")
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host="0.0.0.0", port=port)
