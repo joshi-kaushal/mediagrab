@@ -29,8 +29,26 @@ from models import (
     PodcastEpisode,
     JobStatus,
 )
-from detector import detect_source, is_playlist_url
+from detector import (
+    AUDIO_ONLY_EXTRACTORS,
+    detect_source,
+    ensure_public_host,
+    format_source_label,
+    is_playlist_url,
+    is_rss_feed_url,
+    normalize_extractor_source,
+)
 from spotify import fetch_spotify_collection
+from universal import (
+    AuthWallError,
+    detect_auth_wall,
+    download_article,
+    download_direct_file,
+    download_gallery,
+    fetch_article_info,
+    fetch_gallery_info,
+    probe_direct_media,
+)
 from downloader import (
     build_base_ytdlp_opts,
     download_ytdlp,
@@ -193,84 +211,26 @@ async def health():
 @app.get("/api/info")
 async def get_media_info(url: str) -> MediaInfo:
     """
-    Get preview information about a media URL without downloading.
-    
-    Args:
-        url: The media URL to analyze
-        
-    Returns:
-        MediaInfo object with title, thumbnail, duration, etc.
-        
-    Raises:
-        HTTPException: If URL is invalid or unsupported
+    Get preview information about any media, gallery, file, or article URL.
     """
     try:
         source = detect_source(url)
+        await ensure_public_host(url)
         is_playlist = is_playlist_url(url, source)
-        if source in ["youtube", "soundcloud"]:
-            ydl_opts = build_base_ytdlp_opts({
-                "extract_flat": "in_playlist",
-            })
 
-            def _extract():
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    return ydl.extract_info(url, download=False)
-
-            # Run in thread pool with timeout
+        # Single async HEAD probe for universal URLs (detects RSS feeds & direct files)
+        if source == "universal":
             try:
-                info = await asyncio.wait_for(
-                    asyncio.to_thread(_extract),
-                    timeout=25.0
-                )
-            except asyncio.TimeoutError:
-                raise HTTPException(status_code=408, detail="Request timeout - URL took too long to analyze")
+                direct_info = await probe_direct_media(url)
+                if direct_info == "podcast":
+                    source = "podcast"
+                    is_playlist = True
+                elif direct_info is not None:
+                    return direct_info
+            except AuthWallError as exc:
+                raise HTTPException(status_code=403, detail=str(exc))
 
-            if not info:
-                raise HTTPException(status_code=404, detail="Could not extract media information")
-
-            if is_playlist and 'entries' in info:
-                entries = [e for e in info['entries'] if e is not None]
-                title = info.get('title', 'Unknown Playlist')
-                thumbnail = info.get('thumbnail') or (entries[0].get('thumbnail') if entries else None)
-                uploader = info.get('uploader') or info.get('channel')
-
-                return MediaInfo(
-                    title=title,
-                    thumbnail=thumbnail,
-                    duration=None,
-                    source=source,
-                    is_playlist=True,
-                    track_count=len(entries),
-                    uploader=uploader,
-                )
-            else:
-                title = info.get('title', 'Unknown')
-                thumbnail = info.get('thumbnail')
-                duration_sec = info.get('duration')
-                uploader = info.get('uploader') or info.get('channel')
-                raw_desc = info.get('description')
-                description = (
-                    raw_desc[:240] + "..." if raw_desc and len(raw_desc) > 240 else raw_desc
-                )
-
-                if duration_sec:
-                    mins, secs = divmod(int(duration_sec), 60)
-                    duration = f"{mins}:{secs:02d}"
-                else:
-                    duration = None
-
-                return MediaInfo(
-                    title=title,
-                    thumbnail=thumbnail,
-                    duration=duration,
-                    source=source,
-                    is_playlist=False,
-                    track_count=None,
-                    uploader=uploader,
-                    description=description,
-                )
-        
-        elif source == "spotify":
+        if source == "spotify":
             try:
                 collection = await asyncio.wait_for(
                     fetch_spotify_collection(url),
@@ -295,6 +255,9 @@ async def get_media_info(url: str) -> MediaInfo:
                     thumbnail=collection.thumbnail,
                     duration=None,
                     source="spotify",
+                    source_label="Spotify",
+                    media_kind="audio",
+                    available_modes=["audio"],
                     is_playlist=True,
                     track_count=len(collection.tracks),
                     uploader=collection.uploader,
@@ -311,42 +274,175 @@ async def get_media_info(url: str) -> MediaInfo:
                 thumbnail=collection.thumbnail,
                 duration=duration,
                 source="spotify",
+                source_label="Spotify",
+                media_kind="audio",
+                available_modes=["audio"],
                 is_playlist=False,
                 track_count=None,
                 uploader=collection.uploader,
             )
-        
-        elif source == "podcast":
-            # Parse the RSS feed
+
+        if source == "podcast":
             try:
                 feed = await asyncio.wait_for(
                     asyncio.to_thread(feedparser.parse, url),
                     timeout=8.0
                 )
-                
+
                 title = feed.feed.get('title', 'Unknown Podcast')
                 thumbnail = None
-                
-                # Try to get podcast image
                 if hasattr(feed.feed, 'image'):
                     thumbnail = feed.feed.image.get('href')
-                
+
                 episode_count = len(feed.entries)
-                
+
                 return MediaInfo(
                     title=title,
                     thumbnail=thumbnail,
                     duration=None,
                     source="podcast",
+                    source_label="Podcast RSS",
+                    media_kind="audio",
+                    available_modes=["audio"],
                     is_playlist=True,
                     track_count=episode_count,
                 )
-            
             except asyncio.TimeoutError:
                 raise HTTPException(status_code=408, detail="Podcast feed took too long to load")
-        
-        else:
-            raise HTTPException(status_code=422, detail=f"Unsupported source: {source}")
+
+        # Try yt-dlp across YouTube, SoundCloud, and 1,000+ supported sites
+        ydl_opts = build_base_ytdlp_opts({
+            "extract_flat": "in_playlist",
+        })
+
+        def _extract():
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                return ydl.extract_info(url, download=False)
+
+        ytdlp_info = None
+        ytdlp_error: Exception | None = None
+        try:
+            ytdlp_info = await asyncio.wait_for(
+                asyncio.to_thread(_extract),
+                timeout=25.0
+            )
+        except asyncio.TimeoutError:
+            if source in ("youtube", "soundcloud"):
+                raise HTTPException(status_code=408, detail="Request timeout - URL took too long to analyze")
+        except Exception as exc:
+            ytdlp_error = exc
+            if source in ("youtube", "soundcloud"):
+                auth_msg = detect_auth_wall(url, message=str(exc))
+                if auth_msg:
+                    raise HTTPException(status_code=403, detail=auth_msg)
+                raise HTTPException(status_code=422, detail=str(exc))
+
+        if ytdlp_info:
+            raw_extractor = ytdlp_info.get("extractor_key") or ytdlp_info.get("extractor") or source
+            norm_source = source if source in ("youtube", "soundcloud") else normalize_extractor_source(raw_extractor)
+            label = format_source_label(norm_source, raw_extractor)
+            entries = ytdlp_info.get("entries")
+            is_collection = (
+                is_playlist or (norm_source in ("youtube", "soundcloud") and "entries" in ytdlp_info)
+            ) if entries is not None else False
+            if entries is not None:
+                valid_entries = [e for e in entries if e is not None]
+                if valid_entries and (is_playlist or len(valid_entries) > 1 or ytdlp_info.get("_type") == "playlist"):
+                    title = ytdlp_info.get("title") or f"{label} Collection"
+                    thumbnail = ytdlp_info.get("thumbnail") or valid_entries[0].get("thumbnail")
+                    uploader = ytdlp_info.get("uploader") or ytdlp_info.get("channel")
+                    is_audio_only = norm_source in AUDIO_ONLY_EXTRACTORS
+                    return MediaInfo(
+                        title=title,
+                        thumbnail=thumbnail,
+                        duration=None,
+                        source=norm_source,
+                        source_label=label,
+                        media_kind="audio" if is_audio_only else "video",
+                        available_modes=["audio"] if is_audio_only else ["audio", "video"],
+                        is_playlist=True,
+                        track_count=len(valid_entries),
+                        uploader=uploader,
+                    )
+                if len(valid_entries) == 1:
+                    ytdlp_info = valid_entries[0]
+
+            title = ytdlp_info.get("title") or "Unknown"
+            thumbnail = ytdlp_info.get("thumbnail")
+            duration_sec = ytdlp_info.get("duration")
+            uploader = ytdlp_info.get("uploader") or ytdlp_info.get("channel")
+            raw_desc = ytdlp_info.get("description")
+            description = (
+                raw_desc[:240] + "..." if raw_desc and len(raw_desc) > 240 else raw_desc
+            )
+            duration = None
+            if duration_sec:
+                mins, secs = divmod(int(duration_sec), 60)
+                duration = f"{mins}:{secs:02d}"
+
+            ext = str(ytdlp_info.get("ext") or "").lower()
+            vcodec = ytdlp_info.get("vcodec")
+            acodec = ytdlp_info.get("acodec")
+            is_image = ext in ("jpg", "jpeg", "png", "webp", "gif", "svg", "bmp", "avif") or (
+                vcodec == "none" and acodec == "none"
+            )
+            if is_image:
+                return MediaInfo(
+                    title=title,
+                    thumbnail=thumbnail or ytdlp_info.get("url"),
+                    duration=None,
+                    source=norm_source,
+                    source_label=label,
+                    media_kind="gallery",
+                    available_modes=["gallery"],
+                    is_playlist=is_collection,
+                    track_count=None,
+                    uploader=uploader,
+                    description=description,
+                )
+
+            is_audio_only = norm_source in AUDIO_ONLY_EXTRACTORS or (
+                vcodec == "none" and acodec not in (None, "none")
+            )
+            return MediaInfo(
+                title=title,
+                thumbnail=thumbnail,
+                duration=duration,
+                source=norm_source,
+                source_label=label,
+                media_kind="audio" if is_audio_only else "video",
+                available_modes=["audio"] if is_audio_only else ["audio", "video"],
+                is_playlist=is_collection,
+                track_count=None,
+                uploader=uploader,
+                description=description,
+            )
+
+        # Fallback 1 for universal URLs: gallery-dl (Instagram/X/Reddit/Imgur image posts)
+        try:
+            gallery_info = await fetch_gallery_info(url)
+        except AuthWallError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        if gallery_info is not None:
+            return gallery_info
+
+        # If yt-dlp already reported an auth/bot wall (e.g. Instagram empty media or Reddit 403),
+        # surface that directly instead of parsing a login/block page as a web article.
+        if ytdlp_error is not None:
+            auth_msg = detect_auth_wall(url, message=str(ytdlp_error))
+            if auth_msg:
+                raise HTTPException(status_code=403, detail=auth_msg)
+
+        # Fallback 2 for universal URLs: Web Article extraction via trafilatura
+        try:
+            article_info = await fetch_article_info(url)
+        except AuthWallError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        if article_info is not None:
+            return article_info
+
+        detail = str(ytdlp_error) if ytdlp_error else "Could not extract downloadable media or article content from this URL"
+        raise HTTPException(status_code=422, detail=detail)
     
     except HTTPException:
         raise
@@ -539,9 +635,8 @@ async def download_file(job_id: str, background_tasks: BackgroundTasks):
     if not job_dir.exists():
         raise HTTPException(status_code=404, detail="Download files not found")
     
-    # Get all files in the directory
-    files = list(job_dir.glob("*"))
-    files = [f for f in files if f.is_file()]
+    # Get all files in the directory (recursive in case extractors nest files)
+    files = sorted(f for f in job_dir.rglob("*") if f.is_file())
     
     if not files:
         raise HTTPException(status_code=404, detail="No files found")
@@ -578,10 +673,8 @@ async def download_file(job_id: str, background_tasks: BackgroundTasks):
         
         return FileResponse(
             file_path,
+            filename=file_path.name,
             media_type="application/octet-stream",
-            headers={
-                "Content-Disposition": f'attachment; filename="{file_path.name}"'
-            }
         )
 
 
@@ -696,8 +789,11 @@ async def run_download(job_id: str, request: DownloadRequest):
                 job.status = "processing"
             await notify_job_update(job_id)
         
-        # Determine source
+        # Determine source and verify public target host
         source = detect_source(request.url)
+        await ensure_public_host(request.url)
+        if source == "universal" and request.mode == "audio" and await is_rss_feed_url(request.url):
+            source = "podcast"
         is_playlist = is_playlist_url(request.url, source)
 
         job.source = source
@@ -709,20 +805,40 @@ async def run_download(job_id: str, request: DownloadRequest):
 
             files = []
 
-            if source in ["youtube", "soundcloud"]:
-                files = await download_ytdlp(
+            if request.mode == "article":
+                files = await download_article(
                     request.url,
-                    request.mode,
                     request.format,
-                    request.quality,
                     output_dir,
-                    progress_callback
+                    progress_callback,
                 )
+
+            elif request.mode == "file":
+                files = await download_direct_file(
+                    request.url,
+                    output_dir,
+                    progress_callback,
+                )
+
+            elif request.mode == "gallery":
+                from gallery_dl import extractor as gdl_extractor
+                if gdl_extractor.find(request.url) is not None:
+                    files = await download_gallery(
+                        request.url,
+                        output_dir,
+                        progress_callback,
+                    )
+                else:
+                    files = await download_direct_file(
+                        request.url,
+                        output_dir,
+                        progress_callback,
+                    )
 
             elif source == "spotify":
                 files = await download_spotify(
                     request.url,
-                    request.format,
+                    request.format if request.format in ("mp3", "flac", "m4a") else "mp3",
                     output_dir,
                     progress_callback
                 )
@@ -754,13 +870,24 @@ async def run_download(job_id: str, request: DownloadRequest):
                         progress_callback,
                         title="podcast_episode"
                     )
-        
+
+            else:
+                files = await download_ytdlp(
+                    request.url,
+                    request.mode,
+                    request.format if request.format in ("mp3", "flac", "m4a", "mp4") else ("mp3" if request.mode == "audio" else "mp4"),
+                    request.quality,
+                    output_dir,
+                    progress_callback
+                )
+
         if not files:
             raise Exception("No files were downloaded")
-        
+
         # Update job with results
         job.progress = 100.0
         job.status = "done"
+        job.is_playlist = job.is_playlist or len(files) > 1
         job.completed_tracks = len(files)
         job.total_tracks = len(files)
         
@@ -781,8 +908,9 @@ async def run_download(job_id: str, request: DownloadRequest):
             shutil.rmtree(output_dir)
     
     except Exception as e:
+        auth_msg = detect_auth_wall(request.url, message=str(e))
         job.status = "error"
-        job.error = str(e)
+        job.error = auth_msg or str(e)
         print(f"Download error for job {job_id}: {e}")
         await notify_job_update(job_id)
         # Clean up on error

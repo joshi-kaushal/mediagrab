@@ -10,12 +10,7 @@ import yt_dlp
 import httpx
 
 from spotify import fetch_spotify_collection, find_youtube_match
-
-
-def _sanitize_filename(name: str, fallback: str = "media", max_len: int = 120) -> str:
-    """Return a filesystem-safe filename stem."""
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
-    return (cleaned[:max_len].rstrip(" .")) or fallback
+from universal import sanitize_filename
 
 
 # Type alias for progress callback
@@ -106,6 +101,7 @@ async def download_ytdlp(
 
     ydl_opts = build_base_ytdlp_opts({
         "outtmpl": str(output_dir / "%(title)s.%(ext)s"),
+        "windowsfilenames": True,
         "writethumbnail": False,
         "embedthumbnail": True,
         "addmetadata": True,
@@ -178,12 +174,13 @@ async def download_spotify(
         await progress_callback(base_pct, "", "", track.display_name)
 
         match_url = await asyncio.to_thread(find_youtube_match, track)
-        safe_name = _sanitize_filename(track.display_name, fallback=f"track_{i + 1}")
+        safe_name = sanitize_filename(track.display_name, fallback=f"track_{i + 1}")
         stem = f"{i + 1:02d} - {safe_name}" if is_collection else safe_name
 
         ydl_opts = build_base_ytdlp_opts({
             "format": "bestaudio/best",
             "outtmpl": str(output_dir / f"{stem}.%(ext)s"),
+            "windowsfilenames": True,
             "writethumbnail": False,
             "embedthumbnail": True,
             "addmetadata": True,
@@ -226,7 +223,7 @@ async def download_podcast_episode(
     """
     Download a single podcast episode, following CDN redirects.
     """
-    safe_title = _sanitize_filename(title, fallback="episode")
+    safe_title = sanitize_filename(title, fallback="episode")
     output_path = output_dir / f"{safe_title}.mp3"
     suffix = 1
     while output_path.exists():
