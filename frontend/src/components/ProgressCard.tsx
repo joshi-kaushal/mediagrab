@@ -59,17 +59,20 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
       className="w-full border-border/90 bg-card/95 shadow-sm"
       aria-live="polite"
     >
-      <CardHeader className="pb-3">
+      <CardHeader className="px-4 pb-3 sm:px-6">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             {getStatusIcon()}
-            <CardTitle className="font-display text-lg">{getStatusText()}</CardTitle>
+            <CardTitle className="truncate font-display text-base sm:text-lg">
+              {getStatusText()}
+            </CardTitle>
           </div>
           {isActive && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
+              className="h-9 w-9 shrink-0"
               onClick={onCancel}
               aria-label="Cancel download"
               title="Cancel download"
@@ -80,7 +83,7 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 px-4 sm:px-6">
         {/* Progress Bar */}
         {status.status !== 'done' && status.status !== 'error' && (
           <div className="space-y-2">
@@ -102,9 +105,9 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
 
         {/* Current Track */}
         {status.current_track && (
-          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">Track:</span>
-            <span className="truncate">{status.current_track}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+            <span className="shrink-0 font-medium text-foreground">Track:</span>
+            <span className="min-w-0 break-words">{status.current_track}</span>
             {status.is_playlist && status.total_tracks > 0 && (
               <span className="font-mono text-xs tabular-nums">
                 ({status.completed_tracks}/{status.total_tracks})
@@ -117,7 +120,7 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
         {status.status === 'error' && status.error && (
           <div
             role="alert"
-            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm text-destructive"
+            className="break-words rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm text-destructive"
           >
             {status.error}
           </div>
@@ -129,7 +132,7 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
             {status.status === 'done' && status.filename && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:text-emerald-300">
                 <p className="font-semibold">
-                  Saved: <span className="font-mono">{status.filename}</span>
+                  Saved: <span className="font-mono break-all">{status.filename}</span>
                 </p>
                 <p className="mt-1 text-xs opacity-90">
                   Your browser download started automatically; temporary server files

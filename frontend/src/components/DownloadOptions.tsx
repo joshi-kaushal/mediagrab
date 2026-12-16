@@ -130,7 +130,7 @@ export function DownloadOptions({
               <div
                 role="radiogroup"
                 aria-labelledby="mode-group-label"
-                className="grid grid-cols-2 gap-2.5"
+                className="grid grid-cols-2 gap-2 sm:gap-2.5"
               >
                 <button
                   type="button"
@@ -138,13 +138,13 @@ export function DownloadOptions({
                   aria-checked={mode === 'audio'}
                   onClick={() => selectMode('audio')}
                   className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition',
+                    'flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition sm:gap-2 sm:px-4 sm:py-3 sm:text-sm',
                     mode === 'audio'
                       ? 'border-primary bg-primary text-primary-foreground shadow-xs'
                       : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-accent',
                   )}
                 >
-                  <Music className="h-4 w-4" aria-hidden="true" />
+                  <Music className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Audio Only</span>
                 </button>
                 <button
@@ -154,7 +154,7 @@ export function DownloadOptions({
                   disabled={!supportsVideo}
                   onClick={() => selectMode('video')}
                   className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition',
+                    'flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition sm:gap-2 sm:px-4 sm:py-3 sm:text-sm',
                     mode === 'video'
                       ? 'border-primary bg-primary text-primary-foreground shadow-xs'
                       : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-accent',
@@ -162,7 +162,7 @@ export function DownloadOptions({
                       'cursor-not-allowed opacity-45 hover:border-border hover:bg-background',
                   )}
                 >
-                  <Video className="h-4 w-4" aria-hidden="true" />
+                  <Video className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Video (MP4)</span>
                 </button>
               </div>
@@ -189,7 +189,7 @@ export function DownloadOptions({
                 <div
                   role="radiogroup"
                   aria-labelledby="format-group-label"
-                  className="grid grid-cols-3 gap-2.5"
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-2.5"
                 >
                   {AUDIO_FORMATS.map((opt) => {
                     const selected = format === opt.value
@@ -201,7 +201,7 @@ export function DownloadOptions({
                         aria-checked={selected}
                         onClick={() => setFormat(opt.value)}
                         className={cn(
-                          'flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition',
+                          'flex min-h-11 flex-row items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition sm:flex-col sm:items-start sm:justify-start sm:gap-0.5',
                           selected
                             ? 'border-primary bg-primary/10 text-foreground ring-1 ring-primary'
                             : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-accent/60',
@@ -241,7 +241,7 @@ export function DownloadOptions({
                         aria-checked={selected}
                         onClick={() => setQuality(opt.value)}
                         className={cn(
-                          'rounded-xl border px-3.5 py-2.5 text-center font-mono text-sm font-semibold transition',
+                          'min-h-11 rounded-xl border px-3.5 py-2.5 text-center font-mono text-sm font-semibold transition',
                           selected
                             ? 'border-primary bg-primary/10 text-foreground ring-1 ring-primary'
                             : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-accent/60',
@@ -285,7 +285,7 @@ export function DownloadOptions({
             <div
               role="radiogroup"
               aria-labelledby="article-format-label"
-              className="grid grid-cols-3 gap-2.5"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-2.5"
             >
               {ARTICLE_FORMATS.map((opt) => {
                 const selected = format === opt.value
@@ -297,7 +297,7 @@ export function DownloadOptions({
                     aria-checked={selected}
                     onClick={() => setFormat(opt.value)}
                     className={cn(
-                      'flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition',
+                      'flex min-h-11 flex-row items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition sm:flex-col sm:items-start sm:justify-start sm:gap-0.5',
                       selected
                         ? 'border-primary bg-primary/10 text-foreground ring-1 ring-primary'
                         : 'border-border bg-background text-foreground hover:border-primary/40 hover:bg-accent/60',

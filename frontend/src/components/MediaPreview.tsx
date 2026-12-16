@@ -33,8 +33,8 @@ export function MediaPreview({ media }: MediaPreviewProps) {
 
   return (
     <Card className="w-full overflow-hidden border-border/90 bg-card/95 shadow-sm">
-      <CardContent className="p-5 sm:p-6">
-        <div className="flex flex-col gap-5 sm:flex-row">
+      <CardContent className="p-4 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:gap-5">
           {/* Thumbnail */}
           <div className="shrink-0">
             {media.thumbnail && !imgFailed ? (
@@ -77,13 +77,13 @@ export function MediaPreview({ media }: MediaPreviewProps) {
               )}
             </div>
 
-            <h2 className="font-display text-lg font-bold leading-snug text-foreground line-clamp-2 sm:text-xl">
+            <h2 className="font-display text-base font-bold leading-snug text-foreground line-clamp-2 sm:text-xl">
               {media.title}
             </h2>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
               {media.uploader && (
-                <div className="inline-flex min-w-0 items-center gap-1.5">
+                <div className="inline-flex max-w-full min-w-0 items-center gap-1.5">
                   <User className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   <span className="truncate">{media.uploader}</span>
                 </div>

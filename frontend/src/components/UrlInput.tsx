@@ -106,7 +106,7 @@ export function UrlInput({
       <div className="flex flex-col gap-2.5 sm:flex-row">
         <div
           className={cn(
-            'flex min-h-12 flex-1 items-center gap-2 rounded-xl border border-input bg-card px-3.5 shadow-xs transition',
+            'flex min-h-12 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-card px-3 shadow-xs transition sm:gap-2 sm:px-3.5',
             'focus-within:border-primary focus-within:ring-3 focus-within:ring-ring/25',
             isLoading && 'opacity-80',
           )}
@@ -122,7 +122,7 @@ export function UrlInput({
             onChange={handleChange}
             disabled={isLoading}
             aria-describedby={hintId}
-            className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-base"
+            className="min-w-0 flex-1 bg-transparent py-2.5 text-base text-foreground placeholder:text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:placeholder:text-base"
           />
 
           {badge && (
@@ -144,7 +144,7 @@ export function UrlInput({
               disabled={isLoading}
               aria-label="Clear URL"
               title="Clear URL"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -155,10 +155,10 @@ export function UrlInput({
               disabled={isLoading}
               aria-label="Paste URL from clipboard"
               title="Paste URL from clipboard"
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
-              <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Paste</span>
+              <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+              <span>Paste</span>
             </button>
           )}
         </div>
@@ -166,7 +166,7 @@ export function UrlInput({
         <Button
           type="submit"
           disabled={!url.trim() || isLoading}
-          className="h-12 rounded-xl px-6 text-sm font-semibold shadow-sm"
+          className="h-12 w-full rounded-xl px-6 text-sm font-semibold shadow-sm sm:w-auto"
         >
           {isLoading ? (
             <>
@@ -181,6 +181,20 @@ export function UrlInput({
           )}
         </Button>
       </div>
+
+      {badge && (
+        <div className="mt-2 flex sm:hidden">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+              badge.badgeClass,
+            )}
+          >
+            {getSourceIcon(badge.id)}
+            <span>Detected: {badge.label}</span>
+          </span>
+        </div>
+      )}
 
       <div
         id={hintId}
