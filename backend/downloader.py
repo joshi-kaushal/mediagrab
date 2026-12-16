@@ -9,6 +9,14 @@ from typing import Any, Callable, Awaitable
 import yt_dlp
 import httpx
 
+from spotify import fetch_spotify_collection, find_youtube_match
+
+
+def _sanitize_filename(name: str, fallback: str = "media", max_len: int = 120) -> str:
+    """Return a filesystem-safe filename stem."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return (cleaned[:max_len].rstrip(" .")) or fallback
+
 
 # Type alias for progress callback
 ProgressCallback = Callable[[float, str, str, str], Awaitable[None]]
@@ -158,95 +166,55 @@ async def download_spotify(
     progress_callback: ProgressCallback
 ) -> list[Path]:
     """
-    Download music from Spotify using spotdl without blocking the event loop.
-
-    Args:
-        url: Spotify track/playlist/album URL
-        format: Audio format (mp3, flac, m4a)
-        output_dir: Directory to save files
-        progress_callback: Async function to report progress
-
-    Returns:
-        List of Path objects for downloaded files
+    Download music from Spotify by resolving track metadata from Spotify's public
+    embed endpoint and downloading matched audio via YouTube Music + yt-dlp.
     """
-    try:
-        from spotdl import Spotdl
-    except ImportError:
-        return await _download_spotify_subprocess(url, format, output_dir, progress_callback)
+    collection = await fetch_spotify_collection(url)
+    total = len(collection.tracks)
+    is_collection = total > 1
 
-    main_loop = asyncio.get_running_loop()
+    for i, track in enumerate(collection.tracks):
+        base_pct = (i / total) * 100 if total > 0 else 0.0
+        await progress_callback(base_pct, "", "", track.display_name)
 
-    def _run_spotdl() -> list[Path]:
-        spotdl = Spotdl(
-            client_id="your_client_id",  # spotdl will use default if not provided
-            client_secret="your_client_secret",
-            audio_format=format,
-            output=str(output_dir),
-        )
+        match_url = await asyncio.to_thread(find_youtube_match, track)
+        safe_name = _sanitize_filename(track.display_name, fallback=f"track_{i + 1}")
+        stem = f"{i + 1:02d} - {safe_name}" if is_collection else safe_name
 
-        songs = spotdl.search([url])
-        total = len(songs)
-        downloaded_files: list[Path] = []
+        ydl_opts = build_base_ytdlp_opts({
+            "format": "bestaudio/best",
+            "outtmpl": str(output_dir / f"{stem}.%(ext)s"),
+            "writethumbnail": False,
+            "embedthumbnail": True,
+            "addmetadata": True,
+            "noprogress": True,
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": format,
+                    "preferredquality": "0",
+                },
+                {
+                    "key": "FFmpegMetadata",
+                    "add_metadata": True,
+                },
+                {
+                    "key": "EmbedThumbnail",
+                },
+            ],
+        })
 
-        for i, song in enumerate(songs):
-            progress_pct = (i / total) * 100 if total > 0 else 0.0
-            asyncio.run_coroutine_threadsafe(
-                progress_callback(progress_pct, "", "", song.name),
-                main_loop,
-            ).result()
+        def _download_track() -> None:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([match_url])
 
-            result = spotdl.download(song)
-            if result:
-                downloaded_files.append(Path(result))
+        await asyncio.to_thread(_download_track)
 
-        return downloaded_files
-
-    downloaded_files = await asyncio.to_thread(_run_spotdl)
     await progress_callback(100.0, "", "", "")
-    return downloaded_files
-
-
-async def _download_spotify_subprocess(
-    url: str,
-    format: str,
-    output_dir: Path,
-    progress_callback: ProgressCallback
-) -> list[Path]:
-    """
-    Fallback: Download Spotify using spotdl CLI.
-    """
-    # Get list of files before download
-    files_before = set(output_dir.glob("*"))
-    
-    # Run spotdl command
-    process = await asyncio.create_subprocess_exec(
-        "spotdl",
-        url,
-        "--output", str(output_dir),
-        "--format", format,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    return sorted(
+        p for p in output_dir.iterdir()
+        if p.is_file() and not p.name.endswith((".part", ".ytdl"))
     )
-    
-    current_track = ""
-    
-    # Parse stdout for progress
-    async for line_bytes in process.stdout:
-        line = line_bytes.decode('utf-8', errors='ignore').strip()
-        
-        # Try to extract track name and progress
-        if "Downloading" in line or "Downloaded" in line:
-            current_track = line
-            await progress_callback(50.0, "", "", current_track)
-    
-    await process.wait()
-    
-    # Get new files
-    files_after = set(output_dir.glob("*"))
-    new_files = list(files_after - files_before)
-    
-    await progress_callback(100.0, "", "", "")
-    return new_files
 
 
 async def download_podcast_episode(
@@ -256,49 +224,45 @@ async def download_podcast_episode(
     title: str = "episode"
 ) -> list[Path]:
     """
-    Download a single podcast episode.
-    
-    Args:
-        url: Direct URL to MP3 file
-        output_dir: Directory to save file
-        progress_callback: Async function to report progress
-        title: Episode title for filename
-        
-    Returns:
-        List with one Path object
+    Download a single podcast episode, following CDN redirects.
     """
-    # Sanitize filename
-    safe_title = re.sub(r'[<>:"/\\|?*]', '_', title)
+    safe_title = _sanitize_filename(title, fallback="episode")
     output_path = output_dir / f"{safe_title}.mp3"
-    
-    async with httpx.AsyncClient(timeout=300.0) as client:
+    suffix = 1
+    while output_path.exists():
+        output_path = output_dir / f"{safe_title}_{suffix}.mp3"
+        suffix += 1
+
+    async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as client:
         async with client.stream("GET", url) as response:
             response.raise_for_status()
-            
+
             total_size = int(response.headers.get('content-length', 0))
             downloaded = 0
-            
+
             with open(output_path, 'wb') as f:
                 async for chunk in response.aiter_bytes(chunk_size=8192):
                     f.write(chunk)
                     downloaded += len(chunk)
-                    
+
                     if total_size > 0:
                         progress_pct = (downloaded / total_size) * 100
                         speed = f"{downloaded / 1024 / 1024:.1f} MB"
                         await progress_callback(progress_pct, speed, "", safe_title)
-    
+
     # Try to write ID3 tags
     try:
         from mutagen.mp3 import MP3
         from mutagen.id3 import ID3, TIT2
-        
+
         audio = MP3(output_path, ID3=ID3)
+        if audio.tags is None:
+            audio.add_tags()
         audio.tags.add(TIT2(encoding=3, text=title))
         audio.save()
-    except:
+    except Exception:
         pass  # Tags are optional
-    
+
     return [output_path]
 
 
