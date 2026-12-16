@@ -1,9 +1,13 @@
 .git
 .env
+**/.env
 backend/venv
 backend/__pycache__
 backend/downloads
 downloads
-frontend
+frontend/node_modules
+frontend/dist
+frontend/.tanstack
+frontend/.content-collections
 *.md
 cookies.txt

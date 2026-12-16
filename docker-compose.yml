@@ -1,19 +1,12 @@
 services:
-  pot-provider:
-    image: brainicism/bgutil-ytdlp-pot-provider:latest
-    restart: unless-stopped
-
-  backend:
+  mediagrab:
     build:
       context: .
-      dockerfile: Dockerfile.backend
-    depends_on:
-      - pot-provider
+      dockerfile: Dockerfile
     ports:
       - "8000:8000"
     volumes:
       - ./downloads:/app/downloads
     environment:
       - PYTHONUNBUFFERED=1
-      - BGUTIL_POT_PROVIDER_URL=${BGUTIL_POT_PROVIDER_URL:-http://pot-provider:4416}
     restart: unless-stopped
