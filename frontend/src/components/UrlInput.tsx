@@ -1,77 +1,187 @@
-import { useState } from 'react';
-import { Button } from '#/components/ui/button';
-import { Search, Youtube, Music, Radio, Podcast } from 'lucide-react';
-import { Input } from './ui/input';
+import { useId, useState } from 'react'
+import { Button } from '#/components/ui/button'
+import type { MediaSource } from '#/lib/api'
+import { PLATFORM_META } from '#/lib/constants'
+import { cn, detectUrlSource } from '#/lib/utils'
+import {
+  ClipboardPaste,
+  Loader2,
+  Music,
+  Podcast,
+  Radio,
+  Search,
+  X,
+  Youtube,
+} from 'lucide-react'
 
 interface UrlInputProps {
-  onSubmit: (url: string) => void;
-  onChange?: (url: string) => void;
-  isLoading?: boolean;
-  source?: 'youtube' | 'spotify' | 'soundcloud' | 'podcast' | null;
+  onSubmit: (url: string) => void
+  onChange?: (url: string) => void
+  isLoading?: boolean
+  source?: MediaSource | null
 }
 
-const sourceIcons = {
-  youtube: <Youtube className="w-4 h-4 text-red-500" />,
-  spotify: <Music className="w-4 h-4 text-green-500" />,
-  soundcloud: <Radio className="w-4 h-4 text-orange-500" />,
-  podcast: <Podcast className="w-4 h-4 text-purple-500" />,
-};
+const sourceIcons: Record<MediaSource, React.ReactNode> = {
+  youtube: <Youtube className="h-3.5 w-3.5" aria-hidden="true" />,
+  spotify: <Music className="h-3.5 w-3.5" aria-hidden="true" />,
+  soundcloud: <Radio className="h-3.5 w-3.5" aria-hidden="true" />,
+  podcast: <Podcast className="h-3.5 w-3.5" aria-hidden="true" />,
+}
 
-const sourceLabels = {
-  youtube: 'YouTube',
-  spotify: 'Spotify',
-  soundcloud: 'SoundCloud',
-  podcast: 'Podcast',
-};
+export function UrlInput({
+  onSubmit,
+  onChange,
+  isLoading,
+  source,
+}: UrlInputProps) {
+  const [url, setUrl] = useState('')
+  const [clipboardError, setClipboardError] = useState(false)
+  const inputId = useId()
+  const hintId = useId()
 
-export function UrlInput({ onSubmit, onChange, isLoading, source }: UrlInputProps) {
-  const [url, setUrl] = useState('');
+  const activeSource = source ?? detectUrlSource(url)
 
   const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (url.trim()) {
-      onSubmit(url.trim());
+    e.preventDefault()
+    const trimmed = url.trim()
+    if (trimmed) {
+      onSubmit(trimmed)
     }
-  };
+  }
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newUrl = e.target.value;
-    setUrl(newUrl);
-    onChange?.(newUrl);
-  };
+    const newUrl = e.target.value
+    setUrl(newUrl)
+    setClipboardError(false)
+    onChange?.(newUrl)
+  }
+
+  const handleClear = () => {
+    setUrl('')
+    setClipboardError(false)
+    onChange?.('')
+  }
+
+  const handlePaste = async () => {
+    if (!navigator.clipboard?.readText) {
+      setClipboardError(true)
+      return
+    }
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (text) {
+        setUrl(text)
+        setClipboardError(false)
+        onChange?.(text)
+      }
+    } catch {
+      setClipboardError(true)
+    }
+  }
 
   return (
-    <form onSubmit={handleSubmit} className="w-full max-w-3xl mx-auto">
-      <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Input
-              type="text"
-              placeholder="Paste YouTube, Spotify, SoundCloud, or Podcast URL..."
-              value={url}
-              onChange={handleChange}
+    <form
+      onSubmit={handleSubmit}
+      className="w-full"
+      aria-label="Media URL lookup"
+    >
+      <label htmlFor={inputId} className="sr-only">
+        Media URL (YouTube, Spotify, SoundCloud, or Podcast RSS feed)
+      </label>
+
+      <div className="flex flex-col gap-2.5 sm:flex-row">
+        <div
+          className={cn(
+            'flex min-h-12 flex-1 items-center gap-2 rounded-xl border border-input bg-card px-3.5 shadow-xs transition',
+            'focus-within:border-primary focus-within:ring-3 focus-within:ring-ring/25',
+            isLoading && 'opacity-80',
+          )}
+        >
+          <input
+            id={inputId}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Paste a YouTube, Spotify, SoundCloud, or Podcast RSS URL..."
+            value={url}
+            onChange={handleChange}
+            disabled={isLoading}
+            aria-describedby={hintId}
+            className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed sm:text-base"
+          />
+
+          {activeSource && (
+            <span
+              className={cn(
+                'hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold sm:inline-flex',
+                PLATFORM_META[activeSource].badgeClass,
+              )}
+            >
+              {sourceIcons[activeSource]}
+              <span>{PLATFORM_META[activeSource].label}</span>
+            </span>
+          )}
+
+          {url ? (
+            <button
+              type="button"
+              onClick={handleClear}
               disabled={isLoading}
-              className="pr-10"
-            />
-            {source && (
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {sourceIcons[source]}
-                <span className="text-xs text-muted-foreground">
-                  {sourceLabels[source]}
-                </span>
-              </div>
-            )}
-          </div>
-          <Button type="submit" disabled={!url.trim() || isLoading}>
-            <Search className="w-4 h-4 mr-2" />
-            Fetch Info
-          </Button>
+              aria-label="Clear URL"
+              title="Clear URL"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handlePaste}
+              disabled={isLoading}
+              aria-label="Paste URL from clipboard"
+              title="Paste URL from clipboard"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Paste</span>
+            </button>
+          )}
         </div>
-        
-        <div className="text-xs text-muted-foreground text-center">
-          Supports YouTube videos & playlists, Spotify tracks & albums, SoundCloud, and Podcast RSS feeds
-        </div>
+
+        <Button
+          type="submit"
+          disabled={!url.trim() || isLoading}
+          className="h-12 rounded-xl px-6 text-sm font-semibold shadow-sm"
+        >
+          {isLoading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>Analyzing...</span>
+            </>
+          ) : (
+            <>
+              <Search className="h-4 w-4" aria-hidden="true" />
+              <span>Fetch Info</span>
+            </>
+          )}
+        </Button>
+      </div>
+
+      <div
+        id={hintId}
+        className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+      >
+        <span>
+          Supports YouTube videos &amp; playlists, Spotify tracks &amp; albums,
+          SoundCloud sets, and Podcast RSS feeds.
+        </span>
+        {clipboardError && (
+          <span className="text-warm font-medium" role="status">
+            Clipboard access blocked—paste directly with Ctrl+V / Cmd+V.
+          </span>
+        )}
       </div>
     </form>
-  );
+  )
 }

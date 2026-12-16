@@ -1,94 +1,124 @@
-import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card';
-import { Button } from '#/components/ui/button';
-import { Progress } from '#/components/ui/progress';
-import { type JobStatus } from '#/lib/api';
-import { Download, CheckCircle, XCircle, Loader2, X } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
+import { Button } from '#/components/ui/button'
+import { Progress } from '#/components/ui/progress'
+import { type JobStatus } from '#/lib/api'
+import { CheckCircle, Download, Loader2, X, XCircle } from 'lucide-react'
 
 interface ProgressCardProps {
-  status: JobStatus;
-  onCancel: () => void;
-  onReset: () => void;
+  status: JobStatus
+  onCancel: () => void
+  onReset: () => void
 }
 
 export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
+  const isActive =
+    status.status === 'queued' ||
+    status.status === 'downloading' ||
+    status.status === 'processing' ||
+    status.status === 'zipping'
+
   const getStatusIcon = () => {
     switch (status.status) {
       case 'queued':
-        return <Loader2 className="w-5 h-5 animate-spin text-blue-500" />;
+        return <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden="true" />
       case 'downloading':
       case 'processing':
       case 'zipping':
-        return <Download className="w-5 h-5 text-blue-500" />;
+        return <Download className="h-5 w-5 text-primary" aria-hidden="true" />
       case 'done':
-        return <CheckCircle className="w-5 h-5 text-green-500" />;
+        return (
+          <CheckCircle
+            className="h-5 w-5 text-emerald-600 dark:text-emerald-400"
+            aria-hidden="true"
+          />
+        )
       case 'error':
-        return <XCircle className="w-5 h-5 text-red-500" />;
+        return <XCircle className="h-5 w-5 text-destructive" aria-hidden="true" />
     }
-  };
+  }
 
   const getStatusText = () => {
     switch (status.status) {
       case 'queued':
-        return 'Queued...';
+        return 'Queued...'
       case 'downloading':
-        return 'Downloading...';
+        return 'Downloading media...'
       case 'processing':
-        return 'Processing...';
+        return 'Converting & tagging...'
       case 'zipping':
-        return 'Creating archive...';
+        return 'Packaging archive...'
       case 'done':
-        return 'Download completed!';
+        return 'Download ready!'
       case 'error':
-        return 'Download failed';
+        return 'Download failed'
     }
-  };
+  }
 
   return (
-    <Card className="w-full max-w-3xl mx-auto">
-      <CardHeader>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+    <Card
+      className="w-full border-border/90 bg-card/95 shadow-sm"
+      aria-live="polite"
+    >
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
             {getStatusIcon()}
-            <CardTitle className="text-lg">{getStatusText()}</CardTitle>
+            <CardTitle className="font-display text-lg">{getStatusText()}</CardTitle>
           </div>
-          {(status.status === 'downloading' || status.status === 'processing' || status.status === 'zipping') && (
-            <Button variant="ghost" size="sm" onClick={onCancel}>
-              <X className="w-4 h-4" />
+          {isActive && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onCancel}
+              aria-label="Cancel download"
+              title="Cancel download"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
         </div>
       </CardHeader>
+
       <CardContent className="space-y-4">
         {/* Progress Bar */}
         {status.status !== 'done' && status.status !== 'error' && (
           <div className="space-y-2">
-            <Progress value={status.progress} />
-            <div className="flex justify-between text-sm text-muted-foreground">
-              <span>{Math.round(status.progress)}%</span>
-              {status.speed && (
-                <span>{status.speed}</span>
-              )}
-              {status.eta && (
-                <span>ETA: {status.eta}</span>
-              )}
+            <Progress
+              value={status.progress}
+              aria-label={`Download progress: ${Math.round(status.progress)}%`}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-muted-foreground tabular-nums">
+              <span className="font-semibold text-foreground">
+                {Math.round(status.progress)}%
+              </span>
+              <div className="flex items-center gap-3">
+                {status.speed && <span>{status.speed}</span>}
+                {status.eta && <span>ETA {status.eta}</span>}
+              </div>
             </div>
           </div>
         )}
 
         {/* Current Track */}
         {status.current_track && (
-          <div className="text-sm text-muted-foreground">
-            <span className="font-medium">Downloading: </span>
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">Track:</span>
             <span className="truncate">{status.current_track}</span>
-            {status.is_playlist && (
-              <span className="ml-2">({status.completed_tracks}/{status.total_tracks})</span>
+            {status.is_playlist && status.total_tracks > 0 && (
+              <span className="font-mono text-xs tabular-nums">
+                ({status.completed_tracks}/{status.total_tracks})
+              </span>
             )}
           </div>
         )}
 
         {/* Error Message */}
         {status.status === 'error' && status.error && (
-          <div className="text-sm text-red-500 bg-red-50 dark:bg-red-950 p-3 rounded-md">
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm text-destructive"
+          >
             {status.error}
           </div>
         )}
@@ -97,16 +127,26 @@ export function ProgressCard({ status, onCancel, onReset }: ProgressCardProps) {
         {(status.status === 'done' || status.status === 'error') && (
           <div className="space-y-3">
             {status.status === 'done' && status.filename && (
-              <div className="text-sm text-green-600 dark:text-green-400 p-3 bg-green-50 dark:bg-green-950 rounded-md">
-                ✓ Downloaded: {status.filename}
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:text-emerald-300">
+                <p className="font-semibold">
+                  Saved: <span className="font-mono">{status.filename}</span>
+                </p>
+                <p className="mt-1 text-xs opacity-90">
+                  Your browser download started automatically; temporary server files
+                  are removed right after transfer.
+                </p>
               </div>
             )}
-            <Button onClick={onReset} className="w-full">
+            <Button
+              type="button"
+              onClick={onReset}
+              className="h-11 w-full rounded-xl font-semibold"
+            >
               Download Another
             </Button>
           </div>
         )}
       </CardContent>
     </Card>
-  );
+  )
 }

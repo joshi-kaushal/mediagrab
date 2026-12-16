@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Monitor, Moon, Sun } from 'lucide-react'
 
 type ThemeMode = 'light' | 'dark' | 'auto'
 
@@ -64,8 +65,10 @@ export default function ThemeToggle() {
 
   const label =
     mode === 'auto'
-      ? 'Theme mode: auto (system). Click to switch to light mode.'
-      : `Theme mode: ${mode}. Click to switch mode.`
+      ? 'Theme: Auto (follows system). Activate to switch to Light.'
+      : mode === 'light'
+        ? 'Theme: Light. Activate to switch to Dark.'
+        : 'Theme: Dark. Activate to switch to Auto.'
 
   return (
     <button
@@ -73,9 +76,16 @@ export default function ThemeToggle() {
       onClick={toggleMode}
       aria-label={label}
       title={label}
-      className="rounded-full border border-[var(--chip-line)] bg-[var(--chip-bg)] px-3 py-1.5 text-sm font-semibold text-[var(--sea-ink)] shadow-[0_8px_22px_rgba(30,90,72,0.08)] transition hover:-translate-y-0.5"
+      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card/80 px-3 text-xs font-semibold text-foreground shadow-xs transition hover:border-primary/40 hover:bg-accent"
     >
-      {mode === 'auto' ? 'Auto' : mode === 'dark' ? 'Dark' : 'Light'}
+      {mode === 'auto' ? (
+        <Monitor className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+      ) : mode === 'dark' ? (
+        <Moon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+      ) : (
+        <Sun className="h-3.5 w-3.5 text-warm" aria-hidden="true" />
+      )}
+      <span>{mode === 'auto' ? 'Auto' : mode === 'dark' ? 'Dark' : 'Light'}</span>
     </button>
   )
 }
