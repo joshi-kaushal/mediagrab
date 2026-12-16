@@ -9,13 +9,6 @@ from typing import Any, Callable, Awaitable
 import yt_dlp
 import httpx
 
-from config import (
-    BGUTIL_POT_PROVIDER_URL,
-    COOKIES_FILE,
-    YOUTUBE_PO_TOKEN,
-    YOUTUBE_VISITOR_DATA,
-)
-
 
 # Type alias for progress callback
 ProgressCallback = Callable[[float, str, str, str], Awaitable[None]]
@@ -24,7 +17,6 @@ ProgressCallback = Callable[[float, str, str, str], Awaitable[None]]
 def build_base_ytdlp_opts(extra_opts: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Build shared yt-dlp options suitable for both local and Docker environments.
-    Avoids brittle hardcoded player_client overrides and does not require cookies.
     """
     opts: dict[str, Any] = {
         "quiet": True,
@@ -32,34 +24,6 @@ def build_base_ytdlp_opts(extra_opts: dict[str, Any] | None = None) -> dict[str,
         # Force IPv4 to avoid IPv6 stalls/blackholes inside Docker containers
         "source_address": "0.0.0.0",
     }
-
-    youtube_args: dict[str, list[str]] = {}
-    extractor_args: dict[str, Any] = {}
-
-    # Automated PO Token provider (bgutil-ytdlp-pot-provider sidecar in Docker)
-    if BGUTIL_POT_PROVIDER_URL:
-        extractor_args["youtubepot-bgutilhttp"] = {
-            "base_url": [BGUTIL_POT_PROVIDER_URL]
-        }
-    elif YOUTUBE_PO_TOKEN:
-        # Format manual token as yt-dlp expects: ["web.gvs+<token>"]
-        token = (
-            YOUTUBE_PO_TOKEN
-            if "+" in YOUTUBE_PO_TOKEN
-            else f"web.gvs+{YOUTUBE_PO_TOKEN}"
-        )
-        youtube_args["po_token"] = [token]
-        if YOUTUBE_VISITOR_DATA:
-            youtube_args["visitor_data"] = [YOUTUBE_VISITOR_DATA]
-
-    if youtube_args:
-        extractor_args["youtube"] = youtube_args
-    if extractor_args:
-        opts["extractor_args"] = extractor_args
-
-    # Optional cookies file (only used if an actual file is explicitly provided)
-    if COOKIES_FILE.is_file():
-        opts["cookiefile"] = str(COOKIES_FILE)
 
     if extra_opts:
         opts.update(extra_opts)
@@ -194,51 +158,52 @@ async def download_spotify(
     progress_callback: ProgressCallback
 ) -> list[Path]:
     """
-    Download music from Spotify using spotdl.
-    
+    Download music from Spotify using spotdl without blocking the event loop.
+
     Args:
         url: Spotify track/playlist/album URL
         format: Audio format (mp3, flac, m4a)
         output_dir: Directory to save files
         progress_callback: Async function to report progress
-        
+
     Returns:
         List of Path objects for downloaded files
     """
-    # Try to import spotdl Python API
     try:
         from spotdl import Spotdl
-        
-        # Use spotdl Python API
+    except ImportError:
+        return await _download_spotify_subprocess(url, format, output_dir, progress_callback)
+
+    main_loop = asyncio.get_running_loop()
+
+    def _run_spotdl() -> list[Path]:
         spotdl = Spotdl(
             client_id="your_client_id",  # spotdl will use default if not provided
             client_secret="your_client_secret",
             audio_format=format,
             output=str(output_dir),
         )
-        
-        # Download songs
+
         songs = spotdl.search([url])
-        
         total = len(songs)
-        downloaded_files = []
-        
+        downloaded_files: list[Path] = []
+
         for i, song in enumerate(songs):
-            # Report progress
-            progress_pct = (i / total) * 100
-            await progress_callback(progress_pct, "", "", song.name)
-            
-            # Download
+            progress_pct = (i / total) * 100 if total > 0 else 0.0
+            asyncio.run_coroutine_threadsafe(
+                progress_callback(progress_pct, "", "", song.name),
+                main_loop,
+            ).result()
+
             result = spotdl.download(song)
             if result:
                 downloaded_files.append(Path(result))
-        
-        await progress_callback(100.0, "", "", "")
+
         return downloaded_files
-    
-    except ImportError:
-        # Fallback to subprocess
-        return await _download_spotify_subprocess(url, format, output_dir, progress_callback)
+
+    downloaded_files = await asyncio.to_thread(_run_spotdl)
+    await progress_callback(100.0, "", "", "")
+    return downloaded_files
 
 
 async def _download_spotify_subprocess(
