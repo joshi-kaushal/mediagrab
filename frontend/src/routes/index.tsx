@@ -1,40 +1,139 @@
-import { useState, useMemo } from 'react';
-import { createFileRoute } from '@tanstack/react-router';
-import { UrlInput } from '#/components/UrlInput';
-import { MediaPreview } from '#/components/MediaPreview';
-import { DownloadOptions } from '#/components/DownloadOptions';
-import { ProgressCard } from '#/components/ProgressCard';
-import { useMediaInfo } from '#/hooks/useMediaInfo';
-import { useDownload } from '#/hooks/useDownload';
-import { debounce } from '#/lib/utils';
+import { useMemo, useState } from 'react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { UrlInput } from '#/components/UrlInput'
+import { MediaPreview } from '#/components/MediaPreview'
+import { DownloadOptions } from '#/components/DownloadOptions'
+import { ProgressCard } from '#/components/ProgressCard'
+import { useMediaInfo } from '#/hooks/useMediaInfo'
+import { useDownload } from '#/hooks/useDownload'
+import { EXTERNAL_LINKS, PLATFORM_META } from '#/lib/constants'
+import { cn, debounce, isValidUrl } from '#/lib/utils'
+import {
+  Activity,
+  Archive,
+  ArrowUpRight,
+  ChevronDown,
+  Code2,
+  Cpu,
+  Github,
+  Lock,
+  Music,
+  Podcast,
+  Radio,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Youtube,
+} from 'lucide-react'
 
-export const Route = createFileRoute('/')({ component: App });
+export const Route = createFileRoute('/')({ component: App })
+
+const FEATURES = [
+  {
+    icon: Activity,
+    title: 'Real-Time SSE Progress',
+    description:
+      'Live download percentage, transfer speed, and ETA streamed over Server-Sent Events without polling.',
+  },
+  {
+    icon: Archive,
+    title: 'Streaming Playlist ZIPs',
+    description:
+      'Playlists, albums, and podcast feeds are packaged into a chunked ZIP archive as they stream to your browser.',
+  },
+  {
+    icon: Cpu,
+    title: 'Lossless Audio & HD Video',
+    description:
+      'Export MP3, M4A, or lossless FLAC audio, or merge up to 1080p/best MP4 video with embedded metadata.',
+  },
+  {
+    icon: Lock,
+    title: 'No Sign-In Required',
+    description:
+      'Paste any public link and go—no user accounts, no login walls, and no browser cookies stored.',
+  },
+  {
+    icon: Trash2,
+    title: 'Automatic Cleanup',
+    description:
+      'Downloaded files are removed right after transfer, and abandoned jobs expire automatically after 30 minutes.',
+  },
+  {
+    icon: Code2,
+    title: 'Open Source & Self-Hostable',
+    description:
+      'Single Docker container powered by FastAPI, yt-dlp, ffmpeg, Deno, and React—easy to run anywhere.',
+  },
+] as const
+
+const STEPS = [
+  {
+    step: '01',
+    title: 'Paste a media link',
+    description:
+      'Drop in a YouTube video or playlist, Spotify track/album, SoundCloud link, or Podcast RSS feed.',
+  },
+  {
+    step: '02',
+    title: 'Pick format & quality',
+    description:
+      'Preview title, cover art, and duration, then choose MP3, M4A, FLAC, or MP4 resolution.',
+  },
+  {
+    step: '03',
+    title: 'Stream & save',
+    description:
+      'Watch live progress via SSE. Your browser saves the file automatically when processing finishes.',
+  },
+] as const
+
+const FAQS = [
+  {
+    q: 'Are my URLs or downloaded files saved on the server?',
+    a: 'No. Single files are deleted immediately after transfer, playlist ZIPs are deleted as soon as streaming completes, and any uncollected temp files are purged automatically after 30 minutes.',
+  },
+  {
+    q: 'How are playlists and podcast feeds handled?',
+    a: 'Playlists, Spotify albums, SoundCloud sets, and Podcast RSS feeds (up to the 20 most recent episodes) are bundled into a single streaming ZIP download.',
+  },
+  {
+    q: 'Why can’t I choose MP4 video for Spotify or Podcasts?',
+    a: 'Spotify and Podcast RSS feeds only provide audio tracks/episodes, so MediaGrab locks the options to audio formats when those sources are detected.',
+  },
+  {
+    q: 'Can I inspect the code or host my own instance?',
+    a: 'Yes—MediaGrab is fully open source on GitHub and ships with a single multi-stage Dockerfile for local Docker or Railway deployment.',
+  },
+] as const
+
+const PLATFORM_ICONS = {
+  youtube: Youtube,
+  spotify: Music,
+  soundcloud: Radio,
+  podcast: Podcast,
+} as const
 
 function App() {
-  const [url, setUrl] = useState('');
-  const [debouncedUrl, setDebouncedUrl] = useState('');
+  const [url, setUrl] = useState('')
+  const [activeUrl, setActiveUrl] = useState('')
 
-  // Debounce URL changes for media info fetch
-  const debouncedSetUrl = useMemo(
-    () => debounce((value: string) => setDebouncedUrl(value), 800),
-    []
-  );
+  const debouncedLookup = useMemo(
+    () =>
+      debounce((value: string) => {
+        if (isValidUrl(value)) {
+          setActiveUrl(value)
+        }
+      }, 650),
+    [],
+  )
 
-  const handleUrlSubmit = (newUrl: string) => {
-    setUrl(newUrl);
-    debouncedSetUrl(newUrl);
-    // Clear any previous download state/errors when entering new URL
-    reset();
-  };
+  const {
+    data: mediaInfo,
+    loading: loadingInfo,
+    error: infoError,
+  } = useMediaInfo(activeUrl)
 
-  const handleUrlChange = (newUrl: string) => {
-    // Clear errors immediately when user starts typing
-    if (newUrl !== url) {
-      reset();
-    }
-  };
-
-  const { data: mediaInfo, loading: loadingInfo, error: infoError } = useMediaInfo(debouncedUrl);
   const {
     status,
     isDownloading,
@@ -42,59 +141,316 @@ function App() {
     startDownload,
     cancel,
     reset,
-  } = useDownload();
+  } = useDownload()
+
+  const handleUrlSubmit = (newUrl: string) => {
+    setUrl(newUrl)
+    setActiveUrl(newUrl)
+    reset()
+  }
+
+  const handleUrlChange = (newUrl: string) => {
+    setUrl(newUrl)
+    if (!newUrl.trim()) {
+      setActiveUrl('')
+      reset()
+      return
+    }
+    if (newUrl !== url) {
+      reset()
+    }
+    debouncedLookup(newUrl.trim())
+  }
 
   return (
-    <main className="min-h-[calc(100vh-(104px+68px))] bg-background">
-      {/* Main Content */}
-      <div className="container mx-auto px-4 py-12 space-y-8">
-        {/* URL Input */}
-        <UrlInput
-          onSubmit={handleUrlSubmit}
-          onChange={handleUrlChange}
-          isLoading={loadingInfo}
-          source={mediaInfo?.source}
-        />
-
-        {/* Loading State */}
-        {loadingInfo && (
-          <div className="text-center text-muted-foreground">
-            Fetching media information...
+    <main id="main-content" className="flex-1">
+      {/* Hero + Workbench */}
+      <section className="container mx-auto max-w-5xl px-4 pt-10 pb-14 sm:pt-14 sm:pb-16">
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-semibold text-primary">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open-source · Zero tracking · Instant ZIP playlists</span>
           </div>
-        )}
 
-        {/* Error State */}
-        {infoError && (
-          <div className="max-w-3xl mx-auto p-4 bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 rounded-lg">
-            {infoError}
+          <h1 className="font-display text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
+            Grab audio, video &amp; podcasts in{' '}
+            <span className="bg-gradient-to-r from-primary to-chart-2 bg-clip-text text-transparent">
+              one clean click
+            </span>
+          </h1>
+
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+            Paste a link from YouTube, Spotify, SoundCloud, or any Podcast RSS
+            feed. Pick MP3, M4A, FLAC, or MP4 and stream with real-time progress.
+          </p>
+        </div>
+
+        {/* Interactive Downloader Card */}
+        <div className="mx-auto mt-8 max-w-3xl rounded-2xl border border-border/90 bg-card/85 p-4 shadow-lg shadow-primary/5 backdrop-blur-sm sm:p-6">
+          <UrlInput
+            onSubmit={handleUrlSubmit}
+            onChange={handleUrlChange}
+            isLoading={loadingInfo}
+            source={mediaInfo?.source}
+          />
+
+          {/* Loading State */}
+          {loadingInfo && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-5 rounded-xl border border-border/70 bg-muted/50 px-4 py-3 text-center text-sm text-muted-foreground"
+            >
+              Fetching media metadata...
+            </div>
+          )}
+
+          {/* Info Error State */}
+          {infoError && (
+            <div
+              role="alert"
+              className="mt-5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+            >
+              {infoError}
+            </div>
+          )}
+
+          {/* Media Preview & Options */}
+          {mediaInfo && !isDownloading && !status && (
+            <div className="mt-6 space-y-5">
+              <MediaPreview media={mediaInfo} />
+              <DownloadOptions
+                url={url || activeUrl}
+                source={mediaInfo.source}
+                onDownload={startDownload}
+                isDownloading={isDownloading}
+              />
+            </div>
+          )}
+
+          {/* Download Progress */}
+          {status && (
+            <div className="mt-6">
+              <ProgressCard status={status} onCancel={cancel} onReset={reset} />
+            </div>
+          )}
+
+          {/* Download Error */}
+          {downloadError && !status && (
+            <div
+              role="alert"
+              className="mt-5 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+            >
+              {downloadError}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Supported Platforms */}
+      <section
+        id="platforms"
+        aria-labelledby="platforms-heading"
+        className="border-t border-border/70 bg-card/35 py-14"
+      >
+        <div className="container mx-auto max-w-5xl px-4">
+          <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2
+                id="platforms-heading"
+                className="font-display text-2xl font-bold tracking-tight sm:text-3xl"
+              >
+                Supported Sources
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Automatic URL detection with source-aware formats.
+              </p>
+            </div>
           </div>
-        )}
 
-        {/* Media Preview */}
-        {mediaInfo && !isDownloading && !status && (
-          <>
-            <MediaPreview media={mediaInfo} />
-            <DownloadOptions
-              url={url}
-              onDownload={startDownload}
-              isDownloading={isDownloading}
-            />
-          </>
-        )}
-
-        {/* Download Progress */}
-        {status && (
-          <ProgressCard status={status} onCancel={cancel} onReset={reset} />
-        )}
-
-        {/* Download Error */}
-        {downloadError && !status && (
-          <div className="max-w-3xl mx-auto p-4 bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 rounded-lg">
-            {downloadError}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.values(PLATFORM_META).map((platform) => {
+              const Icon = PLATFORM_ICONS[platform.id]
+              return (
+                <div
+                  key={platform.id}
+                  className="flex flex-col justify-between rounded-2xl border border-border/80 bg-card p-5 shadow-xs transition hover:border-primary/40"
+                >
+                  <div>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+                        platform.badgeClass,
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{platform.label}</span>
+                    </span>
+                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                      {platform.summary}
+                    </p>
+                  </div>
+                  <p className="mt-4 truncate rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                    {platform.example}
+                  </p>
+                </div>
+              )
+            })}
           </div>
-        )}
-      </div>
+        </div>
+      </section>
 
+      {/* Features */}
+      <section
+        id="features"
+        aria-labelledby="features-heading"
+        className="border-t border-border/70 py-14"
+      >
+        <div className="container mx-auto max-w-5xl px-4">
+          <div className="max-w-2xl">
+            <h2
+              id="features-heading"
+              className="font-display text-2xl font-bold tracking-tight sm:text-3xl"
+            >
+              Built for speed, clarity &amp; privacy
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground sm:text-base">
+              No bloated ad-filled download pages—just a clean interface wired
+              directly to fast server-side media pipelines.
+            </p>
+          </div>
+
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((feature) => {
+              const Icon = feature.icon
+              return (
+                <div
+                  key={feature.title}
+                  className="rounded-2xl border border-border/80 bg-card/90 p-5 shadow-xs"
+                >
+                  <div className="mb-3.5 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <h3 className="font-display text-base font-bold text-foreground">
+                    {feature.title}
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                    {feature.description}
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* How It Works */}
+      <section
+        id="how-it-works"
+        aria-labelledby="how-heading"
+        className="border-t border-border/70 bg-card/35 py-14"
+      >
+        <div className="container mx-auto max-w-5xl px-4">
+          <h2
+            id="how-heading"
+            className="font-display text-2xl font-bold tracking-tight sm:text-3xl"
+          >
+            How it works
+          </h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {STEPS.map((item) => (
+              <div
+                key={item.step}
+                className="rounded-2xl border border-border/80 bg-card p-5 shadow-xs"
+              >
+                <span className="font-mono text-xs font-semibold text-primary">
+                  STEP {item.step}
+                </span>
+                <h3 className="mt-2 font-display text-base font-bold">
+                  {item.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {item.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ + Project & Privacy Callout */}
+      <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        className="border-t border-border/70 py-14"
+      >
+        <div className="container mx-auto max-w-5xl px-4">
+          <div className="grid gap-10 lg:grid-cols-5">
+            <div className="space-y-4 lg:col-span-2">
+              <h2
+                id="faq-heading"
+                className="font-display text-2xl font-bold tracking-tight sm:text-3xl"
+              >
+                Frequently asked questions
+              </h2>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Have questions about privacy, retention, or running MediaGrab
+                yourself? Check our{' '}
+                <Link
+                  to="/privacy"
+                  className="font-medium text-primary underline underline-offset-4"
+                >
+                  Privacy Policy
+                </Link>{' '}
+                or explore the source code.
+              </p>
+
+              <div className="flex flex-wrap gap-2.5 pt-2">
+                <a
+                  href={EXTERNAL_LINKS.github}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition hover:border-primary/40 hover:bg-accent"
+                >
+                  <Github className="h-4 w-4" aria-hidden="true" />
+                  <span>joshi-kaushal/mediagrab</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+                <a
+                  href={EXTERNAL_LINKS.project}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition hover:border-primary/40 hover:bg-accent"
+                >
+                  <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>kaushaljoshi.life/projects/mediagrab</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            <div className="space-y-3 lg:col-span-3">
+              {FAQS.map((item) => (
+                <details
+                  key={item.q}
+                  className="group rounded-2xl border border-border/80 bg-card px-5 py-4 shadow-xs"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-display text-sm font-semibold text-foreground sm:text-base [&::-webkit-details-marker]:hidden">
+                    <span>{item.q}</span>
+                    <ChevronDown
+                      className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                    {item.a}
+                  </p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
-  );
+  )
 }
