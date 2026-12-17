@@ -1,6 +1,8 @@
 export const EXTERNAL_LINKS = {
   github: 'https://github.com/joshi-kaushal/mediagrab',
   project: 'https://kaushaljoshi.life/projects/mediagrab',
+  projects: 'https://kaushaljoshi.life/projects',
+  site: 'https://kaushaljoshi.life',
 } as const
 
 export interface PlatformDisplay {

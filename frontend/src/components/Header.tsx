@@ -47,16 +47,6 @@ export default function Header() {
             Privacy
           </Link>
           <a
-            href={EXTERNAL_LINKS.project}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            <span>Project</span>
-            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only">(opens in a new tab)</span>
-          </a>
-          <a
             href={EXTERNAL_LINKS.github}
             target="_blank"
             rel="noopener noreferrer"
@@ -112,16 +102,6 @@ export default function Header() {
             >
               Privacy Policy
             </Link>
-            <a
-              href={EXTERNAL_LINKS.project}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={closeMobileMenu}
-              className="flex min-h-11 items-center justify-between rounded-xl px-3 text-sm font-medium text-foreground transition hover:bg-accent"
-            >
-              <span>Project Showcase</span>
-              <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            </a>
             <a
               href={EXTERNAL_LINKS.github}
               target="_blank"

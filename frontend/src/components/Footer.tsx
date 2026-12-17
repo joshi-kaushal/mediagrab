@@ -93,6 +93,17 @@ export default function Footer() {
                   <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                 </a>
               </li>
+              <li>
+                <a
+                  href={EXTERNAL_LINKS.projects}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-9 items-center gap-1.5 text-foreground/85 transition hover:text-primary"
+                >
+                  <span>More Projects</span>
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </li>
             </ul>
           </div>
         </div>
@@ -105,12 +116,12 @@ export default function Footer() {
           <p className="font-mono">
             Built by{' '}
             <a
-              href={EXTERNAL_LINKS.project}
+              href={EXTERNAL_LINKS.site}
               target="_blank"
               rel="noopener noreferrer"
               className="underline decoration-primary/50 underline-offset-4 hover:text-foreground"
             >
-              kaushaljoshi.life
+              Kaushal
             </a>
           </p>
         </div>
