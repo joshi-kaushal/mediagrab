@@ -8,7 +8,6 @@ import os
 import shutil
 import time
 import uuid
-from pathlib import Path
 from typing import Dict
 import feedparser
 import yt_dlp
@@ -30,7 +29,6 @@ from rate_limit import DailyQuotaTracker, QuotaStatus, extract_client_ip, format
 from models import (
     DownloadRequest,
     MediaInfo,
-    PodcastEpisode,
     JobStatus,
 )
 from detector import (
@@ -733,57 +731,6 @@ async def download_file(job_id: str, background_tasks: BackgroundTasks):
             filename=file_path.name,
             media_type="application/octet-stream",
         )
-
-
-@app.get("/api/episodes")
-async def get_podcast_episodes(feed: str) -> list[PodcastEpisode]:
-    """
-    Get list of episodes from a podcast RSS feed.
-    
-    Args:
-        feed: RSS feed URL
-        
-    Returns:
-        List of PodcastEpisode objects (max 20 most recent)
-    """
-    try:
-        parsed_feed = await asyncio.to_thread(feedparser.parse, feed)
-        
-        episodes = []
-        for entry in parsed_feed.entries[:MAX_PLAYLIST_TRACKS]:  # Cap episodes per feed
-            # Find the audio enclosure
-            enclosure_url = None
-            for enclosure in entry.get('enclosures', []):
-                if 'audio' in enclosure.get('type', ''):
-                    enclosure_url = enclosure.get('href')
-                    break
-            
-            if not enclosure_url:
-                continue
-            
-            # Parse date
-            date_str = entry.get('published', entry.get('updated', ''))
-            
-            # Parse duration if available
-            duration = entry.get('itunes_duration', None)
-            
-            # Get description
-            description = entry.get('summary', entry.get('description', ''))
-            if len(description) > 200:
-                description = description[:200] + "..."
-            
-            episodes.append(PodcastEpisode(
-                title=entry.get('title', 'Untitled'),
-                url=enclosure_url,
-                date=date_str,
-                duration=duration,
-                description=description,
-            ))
-        
-        return episodes
-    
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error parsing feed: {str(e)}")
 
 
 @app.delete("/api/job/{job_id}", status_code=204)

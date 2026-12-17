@@ -42,15 +42,6 @@ class MediaInfo(BaseModel):
     description: str | None = None
 
 
-class PodcastEpisode(BaseModel):
-    """Information about a single podcast episode."""
-    title: str
-    url: str                   # direct MP3 enclosure URL
-    date: str
-    duration: str | None
-    description: str | None
-
-
 class JobStatus(BaseModel):
     """Status information for a download job."""
     job_id: str

@@ -8,6 +8,4 @@ feedparser
 httpx
 mutagen
 pydantic
-python-multipart
 zipstream-ng
-aiofiles
