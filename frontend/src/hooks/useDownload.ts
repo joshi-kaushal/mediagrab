@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  ApiError,
   startDownload,
   getJobStatus,
+  getQuota,
   cancelJob,
   getJobEventsUrl,
   getFileUrl,
   type DownloadRequest,
   type JobStatus,
+  type QuotaInfo,
 } from '#/lib/api';
 
 function triggerBrowserDownload(jobId: string, filename: string | null) {
@@ -24,10 +27,25 @@ export function useDownload() {
   const [status, setStatus] = useState<JobStatus | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const downloadedJobRef = useRef<string | null>(null);
   const errorCountRef = useRef(0);
+
+  const refreshQuota = useCallback(async () => {
+    try {
+      const next = await getQuota();
+      setQuota(next);
+    } catch {
+      // Ignore silent quota refresh failures (e.g. offline/startup)
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshQuota();
+  }, [refreshQuota]);
 
   const closeStream = useCallback(() => {
     if (eventSourceRef.current) {
@@ -62,11 +80,18 @@ export function useDownload() {
       downloadedJobRef.current = null;
       errorCountRef.current = 0;
       setError(null);
+      setErrorStatus(null);
       setIsDownloading(true);
       setStatus(null);
 
       try {
-        const { job_id } = await startDownload(request);
+        const result = await startDownload(request);
+        const { job_id, quota: nextQuota } = result;
+        if (nextQuota) {
+          setQuota(nextQuota);
+        } else {
+          void refreshQuota();
+        }
         setJobId(job_id);
 
         const es = new EventSource(getJobEventsUrl(job_id));
@@ -104,10 +129,18 @@ export function useDownload() {
         };
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to start download');
+        if (err instanceof ApiError) {
+          setErrorStatus(err.status);
+          if (err.status === 429) {
+            void refreshQuota();
+          }
+        } else {
+          setErrorStatus(null);
+        }
         setIsDownloading(false);
       }
     },
-    [closeStream, handleJobStatus]
+    [closeStream, handleJobStatus, refreshQuota]
   );
 
   const cancel = useCallback(async () => {
@@ -132,6 +165,7 @@ export function useDownload() {
     setStatus(null);
     setIsDownloading(false);
     setError(null);
+    setErrorStatus(null);
   }, [closeStream]);
 
   useEffect(() => {
@@ -145,6 +179,9 @@ export function useDownload() {
     status,
     isDownloading,
     error,
+    isRateLimited: errorStatus === 429,
+    quota,
+    refreshQuota,
     startDownload: startNewDownload,
     cancel,
     reset,

@@ -52,16 +52,45 @@ export interface JobStatus {
   source: string
 }
 
-async function parseErrorResponse(response: Response): Promise<string> {
+export interface QuotaInfo {
+  limit: number
+  used: number
+  remaining: number
+  reset_in_seconds: number
+  max_playlist_tracks: number
+}
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
   try {
     const data = await response.json()
     if (typeof data?.detail === 'string') {
-      return data.detail
+      return new ApiError(data.detail, response.status)
     }
   } catch {
     // Ignore JSON parse errors and fall back to status text
   }
-  return response.statusText || `Request failed (${response.status})`
+  return new ApiError(
+    response.statusText || `Request failed (${response.status})`,
+    response.status,
+  )
+}
+
+export async function getQuota(): Promise<QuotaInfo> {
+  const response = await fetch(`${API_URL}/api/quota`)
+  if (!response.ok) {
+    throw await parseErrorResponse(response)
+  }
+  return response.json()
 }
 
 export async function getMediaInfo(
@@ -72,21 +101,21 @@ export async function getMediaInfo(
     signal,
   })
   if (!response.ok) {
-    throw new Error(await parseErrorResponse(response))
+    throw await parseErrorResponse(response)
   }
   return response.json()
 }
 
 export async function startDownload(
   request: DownloadRequest,
-): Promise<{ job_id: string }> {
+): Promise<{ job_id: string; quota?: QuotaInfo }> {
   const response = await fetch(`${API_URL}/api/download`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   })
   if (!response.ok) {
-    throw new Error(await parseErrorResponse(response))
+    throw await parseErrorResponse(response)
   }
   return response.json()
 }
@@ -94,7 +123,7 @@ export async function startDownload(
 export async function getJobStatus(jobId: string): Promise<JobStatus> {
   const response = await fetch(`${API_URL}/api/status/${encodeURIComponent(jobId)}`)
   if (!response.ok) {
-    throw new Error(await parseErrorResponse(response))
+    throw await parseErrorResponse(response)
   }
   return response.json()
 }
@@ -104,7 +133,7 @@ export async function cancelJob(jobId: string): Promise<void> {
     method: 'DELETE',
   })
   if (!response.ok) {
-    throw new Error(await parseErrorResponse(response))
+    throw await parseErrorResponse(response)
   }
 }
 

@@ -4,6 +4,7 @@ import { UrlInput } from '#/components/UrlInput'
 import { MediaPreview } from '#/components/MediaPreview'
 import { DownloadOptions } from '#/components/DownloadOptions'
 import { ProgressCard } from '#/components/ProgressCard'
+import { UsageContactActions } from '#/components/UsageContactActions'
 import { useMediaInfo } from '#/hooks/useMediaInfo'
 import { useDownload } from '#/hooks/useDownload'
 import { EXTERNAL_LINKS, SHOWCASE_CATEGORIES } from '#/lib/constants'
@@ -52,7 +53,7 @@ const FEATURES = [
     icon: Cpu,
     title: 'Audio, Video, Images & Docs',
     description:
-      'Grab MP3, M4A, lossless FLAC, MP4 video, original photos, or clean Markdown/HTML articles.',
+      'Grab MP3, M4A, FLAC, MP4 video, original photos, or clean Markdown/HTML articles.',
   },
   {
     icon: Trash2,
@@ -89,7 +90,11 @@ const STEPS = [
   },
 ] as const
 
-const FAQS = [
+const FAQS: Array<{
+  q: string
+  a: string
+  includeContact?: boolean
+}> = [
   {
     q: 'What types of links does MediaGrab support?',
     a: 'Videos and audio from 1,000+ yt-dlp sites (YouTube, X/Twitter, Reddit, Instagram Reels, TikTok, Twitch, Vimeo, SoundCloud), Spotify tracks/playlists, Podcast RSS feeds, image galleries (Instagram, Reddit, X, Imgur), direct media/PDF files, and readable web articles (exported as Markdown, HTML, or TXT).',
@@ -100,13 +105,18 @@ const FAQS = [
   },
   {
     q: 'How are playlists, galleries, and podcast feeds handled?',
-    a: 'Multi-item collections—playlists, Spotify albums, podcast feeds (up to 20 recent episodes), and multi-photo galleries—are packaged into a single streaming ZIP download.',
+    a: 'Multi-item collections—playlists, Spotify albums, and podcast feeds (capped at 20 tracks per download)—plus multi-photo galleries are packaged into a single streaming ZIP download.',
+  },
+  {
+    q: 'Is there a daily usage limit?',
+    a: 'To keep server costs sustainable and ad-free, downloads are capped at 10 per day per visitor (tracked only via an in-memory daily salted IP hash) and playlists at 20 tracks. Need higher limits? Reach out on X or copy my email below.',
+    includeContact: true,
   },
   {
     q: 'Can I inspect the code or host my own instance?',
     a: 'Yes—MediaGrab is open source on GitHub and ships with a single multi-stage Dockerfile for local Docker or Railway deployment.',
   },
-] as const
+]
 
 const CATEGORY_ICONS = {
   video: Youtube,
@@ -139,6 +149,8 @@ function App() {
     status,
     isDownloading,
     error: downloadError,
+    isRateLimited,
+    quota,
     startDownload,
     cancel,
     reset,
@@ -229,6 +241,7 @@ function App() {
                 media={mediaInfo}
                 onDownload={startDownload}
                 isDownloading={isDownloading}
+                maxPlaylistTracks={quota?.max_playlist_tracks}
               />
             </div>
           )}
@@ -240,8 +253,31 @@ function App() {
             </div>
           )}
 
+          {/* Daily Limit Reached / Contact Prompt */}
+          {(isRateLimited || quota?.remaining === 0) && !status && (
+            <div
+              role="alert"
+              className="mt-5 space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm"
+            >
+              <div className="flex items-start gap-2.5 text-amber-900 dark:text-amber-200">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-semibold">
+                    {downloadError ||
+                      `Daily free limit of ${quota?.limit ?? 10} downloads reached.`}
+                  </p>
+                  <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
+                    Need more usage or higher limits? Shoot an email or drop a
+                    message on X:
+                  </p>
+                </div>
+              </div>
+              <UsageContactActions />
+            </div>
+          )}
+
           {/* Download Error */}
-          {downloadError && !status && (
+          {downloadError && !isRateLimited && !status && (
             <div
               role="alert"
               className="mt-5 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm text-destructive sm:p-4"
@@ -249,6 +285,18 @@ function App() {
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0 break-words">{downloadError}</span>
             </div>
+          )}
+
+          {/* Subtle Daily Quota Status */}
+          {quota && quota.limit > 0 && quota.remaining > 0 && (
+            <p className="mt-4 text-center text-xs text-muted-foreground">
+              Free daily allowance:{' '}
+              <span className="font-mono font-semibold text-foreground">
+                {quota.remaining}/{quota.limit}
+              </span>{' '}
+              downloads remaining · up to {quota.max_playlist_tracks} tracks per
+              playlist
+            </p>
           )}
         </div>
       </section>
@@ -451,6 +499,9 @@ function App() {
                   <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
                     {item.a}
                   </p>
+                  {item.includeContact && (
+                    <UsageContactActions compact className="mt-3" />
+                  )}
                 </details>
               ))}
             </div>

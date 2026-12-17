@@ -73,6 +73,11 @@ function PrivacyPage() {
                   files are automatically purged after 30 minutes (configurable
                   via <code className="font-mono text-xs">JOB_TTL_SECONDS</code>).
                 </li>
+                <li>
+                  Daily download limits (10 downloads per day) are tracked in
+                  server memory using a one-way daily salted SHA-256 hash of your
+                  IP address—raw IPs are never stored or persisted.
+                </li>
               </ul>
             </section>
 
