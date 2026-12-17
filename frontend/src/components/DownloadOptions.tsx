@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
 import { Button } from '#/components/ui/button'
+import { DEFAULT_MAX_PLAYLIST_TRACKS } from '#/lib/constants'
 import type {
   DownloadFormat,
   DownloadMode,
@@ -8,13 +9,14 @@ import type {
   MediaInfo,
 } from '#/lib/api'
 import { cn } from '#/lib/utils'
-import { Download, FileText, Images, Info, Music, Video } from 'lucide-react'
+import { AlertTriangle, Download, FileText, Images, Info, Music, Video } from 'lucide-react'
 
 interface DownloadOptionsProps {
   onDownload: (request: DownloadRequest) => void
   isDownloading: boolean
   url: string
   media: MediaInfo
+  maxPlaylistTracks?: number
 }
 
 const AUDIO_FORMATS: Array<{
@@ -24,8 +26,21 @@ const AUDIO_FORMATS: Array<{
 }> = [
   { value: 'mp3', label: 'MP3', hint: 'Universal' },
   { value: 'm4a', label: 'M4A', hint: 'AAC · Compact' },
-  { value: 'flac', label: 'FLAC', hint: 'Lossless' },
+  { value: 'flac', label: 'FLAC', hint: 'Uncompressed' },
 ]
+
+function isLossyAudioSource(source: string, rawUrl: string): boolean {
+  if (source === 'bandcamp') return false
+  if (source === 'direct') {
+    try {
+      const pathname = new URL(rawUrl).pathname
+      return !/\.(flac|wav|aif|aiff|alac)$/i.test(pathname)
+    } catch {
+      return true
+    }
+  }
+  return true
+}
 
 const ARTICLE_FORMATS: Array<{
   value: 'md' | 'html' | 'txt'
@@ -74,37 +89,60 @@ export function DownloadOptions({
   isDownloading,
   url,
   media,
+  maxPlaylistTracks = DEFAULT_MAX_PLAYLIST_TRACKS,
 }: DownloadOptionsProps) {
   const [mode, setMode] = useState<DownloadMode>(() => getDefaultMode(media))
   const [format, setFormat] = useState<DownloadFormat>(() =>
     getDefaultFormat(getDefaultMode(media)),
   )
   const [quality, setQuality] = useState<'best' | '1080' | '720' | '480'>('best')
+  const [showFlacConfirm, setShowFlacConfirm] = useState(false)
 
   useEffect(() => {
     const nextMode = getDefaultMode(media)
     setMode(nextMode)
     setFormat(getDefaultFormat(nextMode))
     setQuality('best')
+    setShowFlacConfirm(false)
   }, [media])
 
   const selectMode = (nextMode: DownloadMode) => {
     if (!media.available_modes.includes(nextMode)) return
     setMode(nextMode)
     setFormat(getDefaultFormat(nextMode))
+    setShowFlacConfirm(false)
     if (nextMode !== 'video') {
       setQuality('best')
     }
   }
 
-  const handleDownload = () => {
+  const startWithFormat = (chosenFormat: DownloadFormat) => {
+    setShowFlacConfirm(false)
     onDownload({
       url,
       mode,
-      format,
+      format: chosenFormat,
       quality,
     })
   }
+
+  const handleDownload = () => {
+    if (
+      mode === 'audio' &&
+      format === 'flac' &&
+      isLossyAudioSource(media.source, url)
+    ) {
+      setShowFlacConfirm(true)
+      return
+    }
+    startWithFormat(format)
+  }
+
+  const showPlaylistCapNotice =
+    media.is_playlist &&
+    media.media_kind !== 'gallery' &&
+    typeof media.track_count === 'number' &&
+    media.track_count > maxPlaylistTracks
 
   const isAudioVideo =
     media.available_modes.includes('audio') ||
@@ -199,7 +237,12 @@ export function DownloadOptions({
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        onClick={() => setFormat(opt.value)}
+                        onClick={() => {
+                          setFormat(opt.value)
+                          if (opt.value !== 'flac') {
+                            setShowFlacConfirm(false)
+                          }
+                        }}
                         className={cn(
                           'flex min-h-11 flex-row items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition sm:flex-col sm:items-start sm:justify-start sm:gap-0.5',
                           selected
@@ -328,17 +371,93 @@ export function DownloadOptions({
           </div>
         )}
 
-        {/* Start Download */}
-        <Button
-          type="button"
-          onClick={handleDownload}
-          disabled={isDownloading}
-          className="h-12 w-full rounded-xl text-base font-semibold shadow-sm"
-          size="lg"
-        >
-          <Download className="h-4.5 w-4.5" aria-hidden="true" />
-          <span>{isDownloading ? 'Starting Download...' : 'Start Download'}</span>
-        </Button>
+        {showPlaylistCapNotice && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-muted/60 p-3.5 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>
+              Playlists are capped at {maxPlaylistTracks} tracks per download
+              (first {maxPlaylistTracks} of {media.track_count} items will be
+              included).
+            </span>
+          </div>
+        )}
+
+        {showFlacConfirm ? (
+          <div
+            role="alertdialog"
+            aria-labelledby="flac-confirm-title"
+            aria-describedby="flac-confirm-desc"
+            className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle
+                className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-600 dark:text-amber-400"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <p
+                  id="flac-confirm-title"
+                  className="font-display font-semibold text-foreground"
+                >
+                  Source audio is compressed
+                </p>
+                <p
+                  id="flac-confirm-desc"
+                  className="text-xs leading-relaxed text-muted-foreground sm:text-sm"
+                >
+                  True lossless quality only occurs when the source site itself
+                  provides lossless audio. {media.source_label || media.source}{' '}
+                  streams compressed audio under the hood, so converting to FLAC
+                  produces a larger file without restoring lost detail.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
+              <Button
+                type="button"
+                onClick={() => {
+                  setFormat('mp3')
+                  startWithFormat('mp3')
+                }}
+                disabled={isDownloading}
+                className="min-h-11 w-full rounded-xl font-semibold sm:w-auto sm:flex-1"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Download MP3</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => startWithFormat('flac')}
+                disabled={isDownloading}
+                className="min-h-11 w-full rounded-xl font-semibold sm:w-auto"
+              >
+                <span>Download FLAC anyway</span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowFlacConfirm(false)}
+                disabled={isDownloading}
+                className="min-h-11 w-full rounded-xl font-medium sm:w-auto"
+              >
+                <span>Cancel</span>
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            onClick={handleDownload}
+            disabled={isDownloading}
+            className="h-12 w-full rounded-xl text-base font-semibold shadow-sm"
+            size="lg"
+          >
+            <Download className="h-4.5 w-4.5" aria-hidden="true" />
+            <span>{isDownloading ? 'Starting Download...' : 'Start Download'}</span>
+          </Button>
+        )}
       </CardContent>
     </Card>
   )

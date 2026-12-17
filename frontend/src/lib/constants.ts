@@ -3,7 +3,12 @@ export const EXTERNAL_LINKS = {
   project: 'https://kaushaljoshi.life/projects/mediagrab',
   projects: 'https://kaushaljoshi.life/projects',
   site: 'https://kaushaljoshi.life',
+  x: 'https://x.com/clumsy_coder',
+  xHandle: '@clumsy_coder',
+  email: '7joshikaushal@gmail.com',
 } as const
+
+export const DEFAULT_MAX_PLAYLIST_TRACKS = 20
 
 export interface PlatformDisplay {
   id: string
