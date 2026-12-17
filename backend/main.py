@@ -12,17 +12,21 @@ from pathlib import Path
 from typing import Dict
 import feedparser
 import yt_dlp
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 
 from config import (
     ALLOWED_ORIGINS,
+    DAILY_DOWNLOAD_LIMIT,
     DOWNLOAD_DIR,
     JOB_TTL_SECONDS,
     MAX_CONCURRENT_DOWNLOADS,
+    MAX_PLAYLIST_TRACKS,
+    RATE_LIMIT_SALT,
     STATIC_DIR,
 )
+from rate_limit import DailyQuotaTracker, QuotaStatus, extract_client_ip, format_reset_window
 from models import (
     DownloadRequest,
     MediaInfo,
@@ -87,6 +91,17 @@ cleanup_task: asyncio.Task | None = None
 
 # Limit concurrent downloads
 download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+
+# Daily per-IP download quota (hashed IP in RAM)
+quota_tracker = DailyQuotaTracker(limit=DAILY_DOWNLOAD_LIMIT, salt=RATE_LIMIT_SALT)
+
+
+def _quota_headers(quota: QuotaStatus) -> dict[str, str]:
+    return {
+        "X-RateLimit-Limit": str(quota.limit),
+        "X-RateLimit-Remaining": str(quota.remaining),
+        "X-RateLimit-Reset": str(quota.reset_in_seconds),
+    }
 
 
 def purge_job_state(job_id: str) -> None:
@@ -205,6 +220,22 @@ async def health():
         "name": "MediaGrab",
         "version": "2.0.0",
         "status": "running"
+    }
+
+
+@app.get("/api/quota")
+async def get_quota(http_request: Request, response: Response) -> dict:
+    """Return current daily download quota and playlist track cap."""
+    client_ip = extract_client_ip(http_request)
+    quota = quota_tracker.peek(client_ip)
+    for k, v in _quota_headers(quota).items():
+        response.headers[k] = v
+    return {
+        "limit": quota.limit,
+        "used": quota.used,
+        "remaining": quota.remaining,
+        "reset_in_seconds": quota.reset_in_seconds,
+        "max_playlist_tracks": MAX_PLAYLIST_TRACKS,
     }
 
 
@@ -453,24 +484,41 @@ async def get_media_info(url: str) -> MediaInfo:
 
 
 @app.post("/api/download")
-async def start_download(request: DownloadRequest) -> dict:
+async def start_download(
+    request: DownloadRequest,
+    http_request: Request,
+    response: Response,
+) -> dict:
     """
     Start a download job in the background.
-    
-    Args:
-        request: DownloadRequest with URL and options
-        
-    Returns:
-        Dictionary with job_id
     """
-    # Generate job ID
-    job_id = uuid.uuid4().hex[:8]
-    
     try:
         source = detect_source(request.url)
+        await ensure_public_host(request.url)
         is_playlist = is_playlist_url(request.url, source)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+    client_ip = extract_client_ip(http_request)
+    allowed, quota = quota_tracker.consume(client_ip)
+    headers = _quota_headers(quota)
+    if not allowed:
+        headers["Retry-After"] = str(quota.reset_in_seconds)
+        reset_label = format_reset_window(quota.reset_in_seconds)
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Daily free limit of {quota.limit} downloads reached. "
+                f"Resets in {reset_label}."
+            ),
+            headers=headers,
+        )
+
+    for k, v in headers.items():
+        response.headers[k] = v
+
+    # Generate job ID
+    job_id = uuid.uuid4().hex[:8]
     
     # Create initial job status and SSE notifier
     jobs[job_id] = JobStatus(
@@ -488,7 +536,16 @@ async def start_download(request: DownloadRequest) -> dict:
     task = asyncio.create_task(run_download(job_id, request))
     active_tasks[job_id] = task
     
-    return {"job_id": job_id}
+    return {
+        "job_id": job_id,
+        "quota": {
+            "limit": quota.limit,
+            "used": quota.used,
+            "remaining": quota.remaining,
+            "reset_in_seconds": quota.reset_in_seconds,
+            "max_playlist_tracks": MAX_PLAYLIST_TRACKS,
+        },
+    }
 
 
 @app.get("/api/events/{job_id}")
@@ -693,7 +750,7 @@ async def get_podcast_episodes(feed: str) -> list[PodcastEpisode]:
         parsed_feed = await asyncio.to_thread(feedparser.parse, feed)
         
         episodes = []
-        for entry in parsed_feed.entries[:20]:  # Limit to 20 most recent
+        for entry in parsed_feed.entries[:MAX_PLAYLIST_TRACKS]:  # Cap episodes per feed
             # Find the audio enclosure
             enclosure_url = None
             for enclosure in entry.get('enclosures', []):
@@ -848,7 +905,7 @@ async def run_download(job_id: str, request: DownloadRequest):
                 parsed_feed = await asyncio.to_thread(feedparser.parse, request.url)
                 ep_urls = []
                 ep_titles = []
-                for entry in getattr(parsed_feed, "entries", [])[:20]:
+                for entry in getattr(parsed_feed, "entries", [])[:MAX_PLAYLIST_TRACKS]:
                     for enclosure in entry.get("enclosures", []):
                         if "audio" in enclosure.get("type", "") and enclosure.get("href"):
                             ep_urls.append(enclosure["href"])

@@ -9,6 +9,7 @@ from typing import Any, Callable, Awaitable
 import yt_dlp
 import httpx
 
+from config import MAX_PLAYLIST_TRACKS
 from spotify import fetch_spotify_collection, find_youtube_match
 from universal import sanitize_filename
 
@@ -105,6 +106,7 @@ async def download_ytdlp(
         "writethumbnail": False,
         "embedthumbnail": True,
         "addmetadata": True,
+        "playlistend": MAX_PLAYLIST_TRACKS,
         "postprocessors": [],
         "progress_hooks": [progress_hook],
         "noprogress": True,
@@ -166,10 +168,11 @@ async def download_spotify(
     embed endpoint and downloading matched audio via YouTube Music + yt-dlp.
     """
     collection = await fetch_spotify_collection(url)
-    total = len(collection.tracks)
-    is_collection = total > 1
+    tracks = collection.tracks[:MAX_PLAYLIST_TRACKS]
+    total = len(tracks)
+    is_collection = len(collection.tracks) > 1 or total > 1
 
-    for i, track in enumerate(collection.tracks):
+    for i, track in enumerate(tracks):
         base_pct = (i / total) * 100 if total > 0 else 0.0
         await progress_callback(base_pct, "", "", track.display_name)
 
